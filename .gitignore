@@ -1,0 +1,8 @@
+target/
+.pio/
+__pycache__/
+sessions-en-cours/
+signaux.txt
+Fanal-ancienne.exe
+*.exe
+*.log
