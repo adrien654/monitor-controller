@@ -3,7 +3,7 @@ target/
 __pycache__/
 sessions-en-cours/
 signaux.txt
-Fanal-ancienne.exe
+Monitor-Controller-ancienne.exe
 *.exe
 *.log
 personnages/

@@ -3,10 +3,10 @@ use crate::http;
 use sha2::{Digest, Sha256};
 
 /// Où l'appli est publiée.
-pub const DEPOT: &str = "adrien654/fanal";
+pub const DEPOT: &str = "adrien654/monitor-controller";
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Programme de la carte livré avec cette appli, et sa version.
-pub const CARTE: &[u8] = include_bytes!("../../carte/fanal.bin");
+pub const CARTE: &[u8] = include_bytes!("../../carte/monitor-controller.bin");
 const VERSION_H: &str = include_str!("../../carte/src/version.h");
 
 #[derive(Clone, Default, PartialEq, Debug)]
@@ -52,7 +52,7 @@ fn lire_version(json: &[u8]) -> Result<Option<Nouvelle>, String> {
     if !plus_recente(&version, VERSION) {
         return Ok(None);
     }
-    let f = v["assets"].as_array().into_iter().flatten().find(|f| f["name"] == "Fanal.exe").ok_or(t!("cette version ne contient pas Fanal.exe", "this release does not contain Fanal.exe"))?;
+    let f = v["assets"].as_array().into_iter().flatten().find(|f| f["name"] == "Monitor-Controller.exe").ok_or(t!("cette version ne contient pas Monitor-Controller.exe", "this release does not contain Monitor-Controller.exe"))?;
     // GitHub calcule cette empreinte lui-même quand le fichier est déposé.
     let empreinte = f["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|e| e.len() == 64).ok_or(t!("empreinte absente", "missing checksum"))?;
     let debut = format!("/{DEPOT}/releases/download/");
@@ -101,7 +101,7 @@ pub fn installer(n: &Nouvelle, avance: &mut dyn FnMut(u8)) -> Result<(), String>
 }
 
 pub fn ancienne(exe: &std::path::Path) -> std::path::PathBuf {
-    exe.with_file_name("Fanal-ancienne.exe")
+    exe.with_file_name("Monitor-Controller-ancienne.exe")
 }
 
 #[cfg(test)]
@@ -118,12 +118,12 @@ mod tests {
 
     #[test]
     fn publication() {
-        let j = |version: &str, url: &str, digest: &str| serde_json::json!({"tag_name": version, "assets": [{"name": "Fanal.exe", "browser_download_url": url, "digest": digest}]}).to_string();
-        let bon = format!("https://github.com/{DEPOT}/releases/download/v99.0.0/Fanal.exe");
+        let j = |version: &str, url: &str, digest: &str| serde_json::json!({"tag_name": version, "assets": [{"name": "Monitor-Controller.exe", "browser_download_url": url, "digest": digest}]}).to_string();
+        let bon = format!("https://github.com/{DEPOT}/releases/download/v99.0.0/Monitor-Controller.exe");
         let e = format!("sha256:{}", "ab".repeat(32));
         assert_eq!(lire_version(j("v99.0.0", &bon, &e).as_bytes()).unwrap().unwrap().version, "99.0.0");
         assert_eq!(lire_version(j("v0.0.1", &bon, &e).as_bytes()), Ok(None));
-        for (u, d) in [("https://exemple.com/Fanal.exe", e.as_str()), ("https://github.com/autre/depot/releases/download/v99.0.0/Fanal.exe", &e), (&bon, ""), (&bon, "sha256:00")] {
+        for (u, d) in [("https://exemple.com/Monitor-Controller.exe", e.as_str()), ("https://github.com/autre/depot/releases/download/v99.0.0/Monitor-Controller.exe", &e), (&bon, ""), (&bon, "sha256:00")] {
             assert!(lire_version(j("v99.0.0", u, d).as_bytes()).is_err());
         }
     }

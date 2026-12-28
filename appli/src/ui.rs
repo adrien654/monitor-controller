@@ -1040,7 +1040,7 @@ impl eframe::App for Interface {
 // ---------- Démarrage avec Windows ----------
 
 const CLE: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
-const NOM: PCWSTR = w!("Fanal");
+const NOM: PCWSTR = w!("Monitor Controller");
 
 fn demarrage_actif() -> bool {
     unsafe { RegGetValueW(HKEY_CURRENT_USER, CLE, NOM, RRF_RT_REG_SZ, None, None, None) }.is_ok()

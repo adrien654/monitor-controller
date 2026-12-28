@@ -34,9 +34,9 @@ Wiring: GND to GND, VCC to 3V3, SCL to GPIO 22, SDA to GPIO 21.
 ## Install (Windows 10 or 11)
 
 1. Install [Python](https://www.python.org/downloads/), then run `pip install esptool`.
-2. Download `Fanal-installation.zip` and `Fanal.exe` from the [latest release](../../releases/latest).
+2. Download `Monitor-Controller-installation.zip` and `Monitor-Controller.exe` from the [latest release](../../releases/latest).
 3. Unzip, plug the board in over USB and run `installer.bat`.
-4. Run `Fanal.exe`. Under **Settings**, choose the Wi-Fi (2.4 GHz). Under **GitHub**, paste a link.
+4. Run `Monitor-Controller.exe`. Under **Settings**, choose the Wi-Fi (2.4 GHz). Under **GitHub**, paste a link.
 
 From then on, everything updates from **Settings**: the app, then the screen.
 
@@ -46,7 +46,7 @@ Windows may show a warning the first time, because the app is not signed.
 
 **Assistants:** the **Assistants** tab gives you the hook settings to add to Claude Code or Codex. If those programs are installed, their icon is read from your own PC; none is shipped with the app.
 
-**Your own character instead of Bip:** put `claude.png` or `codex.png` in a `personnages` folder next to `Fanal.exe`. It is a 560 × 44 picture, light on dark, with ten 56 × 44 poses side by side: idle, eyes closed, joy (2), working (2), waving (2), walking (2). Only use drawings you are allowed to use.
+**Your own character instead of Bip:** put `claude.png` or `codex.png` in a `personnages` folder next to `Monitor-Controller.exe`. It is a 560 × 44 picture, light on dark, with ten 56 × 44 poses side by side: idle, eyes closed, joy (2), working (2), waving (2), walking (2). Only use drawings you are allowed to use.
 
 ## Privacy and security
 
@@ -60,8 +60,8 @@ Windows may show a warning the first time, because the app is not signed.
 ## Build
 
 ```
-cd carte && pio run                 # board firmware, to copy to carte/fanal.bin
-cd appli && cargo build --release   # the app, which embeds carte/fanal.bin
+cd carte && pio run                 # board firmware, to copy to carte/monitor-controller.bin
+cd appli && cargo build --release   # the app, which embeds carte/monitor-controller.bin
 ```
 
 No board? `outils/simulation.cpp` builds on a PC. `FANAL_SIMU=path/simulation.exe` connects the app to that simulated board, `cargo test` included.

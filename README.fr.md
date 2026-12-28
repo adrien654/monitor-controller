@@ -39,9 +39,9 @@ Le type et la couleur (jaune et bleu, bleu, blanc, jaune, vert) se choisissent d
 ## Installation (Windows 10 ou 11)
 
 1. Installez [Python](https://www.python.org/downloads/), puis : `pip install esptool`
-2. Téléchargez `Fanal-installation.zip` et `Fanal.exe` depuis la page des [versions](../../releases/latest).
+2. Téléchargez `Monitor-Controller-installation.zip` et `Monitor-Controller.exe` depuis la page des [versions](../../releases/latest).
 3. Décompressez le zip, branchez la carte en USB et lancez `installer.bat`.
-4. Lancez `Fanal.exe`. Dans **Paramètres**, choisissez le Wi-Fi (2,4 GHz). Dans **GitHub**, collez un lien.
+4. Lancez `Monitor-Controller.exe`. Dans **Paramètres**, choisissez le Wi-Fi (2,4 GHz). Dans **GitHub**, collez un lien.
 
 Ensuite, tout se met à jour depuis **Paramètres** : l'appli, puis l'écran, sans refaire ces étapes.
 
@@ -51,7 +51,7 @@ Windows peut afficher un avertissement au premier lancement, car l'appli n'est p
 
 **Assistants :** l'onglet **Assistants** fournit le réglage à ajouter à Claude Code ou à Codex. Si ces programmes sont installés, leur icône est lue sur votre PC ; aucune n'est livrée avec l'appli.
 
-**Votre propre personnage à la place de Bip :** posez `claude.png` ou `codex.png` dans un dossier `personnages`, à côté de `Fanal.exe`. C'est une image de 560 × 44 points, clair sur fond sombre, avec dix poses de 56 × 44 côte à côte : repos, yeux fermés, joie (2), travail (2), salut (2), marche (2). N'utilisez que des dessins dont vous avez le droit de vous servir.
+**Votre propre personnage à la place de Bip :** posez `claude.png` ou `codex.png` dans un dossier `personnages`, à côté de `Monitor-Controller.exe`. C'est une image de 560 × 44 points, clair sur fond sombre, avec dix poses de 56 × 44 côte à côte : repos, yeux fermés, joie (2), travail (2), salut (2), marche (2). N'utilisez que des dessins dont vous avez le droit de vous servir.
 
 ## Vie privée et sécurité
 
@@ -65,8 +65,8 @@ Windows peut afficher un avertissement au premier lancement, car l'appli n'est p
 ## Construire
 
 ```
-cd carte && pio run                 # programme de la carte, à copier dans carte/fanal.bin
-cd appli && cargo build --release   # l'appli, qui contient carte/fanal.bin
+cd carte && pio run                 # programme de la carte, à copier dans carte/monitor-controller.bin
+cd appli && cargo build --release   # l'appli, qui contient carte/monitor-controller.bin
 ```
 
 Sans carte : `outils/simulation.cpp` se compile sur PC. `FANAL_SIMU=chemin/simulation.exe` relie l'appli à cette carte simulée, y compris pour `cargo test`.

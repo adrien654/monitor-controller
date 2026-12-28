@@ -1,13 +1,13 @@
 # Composants tiers / Third-party components
 
-## Carte / Board firmware (carte/fanal.bin, installation/*.bin)
+## Carte / Board firmware (carte/monitor-controller.bin, installation/*.bin)
 
 - Arduino core for the ESP32, LGPL-2.1-or-later, https://github.com/espressif/arduino-esp32
 - ESP-IDF, Apache-2.0, https://github.com/espressif/esp-idf (FreeRTOS, MIT ; lwIP, BSD-3-Clause ; Mbed TLS, Apache-2.0 ; wpa_supplicant, BSD-3-Clause)
 - carte/src/certificats.bin : autorités de certification de Mozilla / Mozilla CA certificates, MPL-2.0
 - Police 5x7 / 5x7 font : adaptée de / adapted from Adafruit GFX, BSD-2-Clause, Copyright (c) 2012 Adafruit Industries
 
-## Appli / App (Fanal.exe)
+## Appli / App (Monitor-Controller.exe)
 
 | Bibliothèque / Crate | Version | Licence |
 |---|---|---|

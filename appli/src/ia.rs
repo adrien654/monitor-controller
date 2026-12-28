@@ -1,4 +1,4 @@
-//! Lien avec les assistants de programmation. Claude Code et Codex lancent « Fanal.exe --ia claude fini »
+//! Lien avec les assistants de programmation. Claude Code et Codex lancent « Monitor-Controller.exe --ia claude fini »
 //! (ou codex ; travaille, attend, arret) à chaque étape, par leurs « hooks ».
 //!
 //! Une session qui travaille laisse un petit fichier à son nom dans sessions-en-cours, retiré quand elle s'arrête :

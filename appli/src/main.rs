@@ -1,4 +1,4 @@
-//! Fanal : réglages de l'écran, par USB, et envoi des performances du PC.
+//! Monitor Controller : réglages de l'écran, par USB, et envoi des performances du PC.
 //! Fenêtre fermée, l'appli reste près de l'horloge pour continuer à envoyer les mesures.
 #![cfg_attr(not(any(test, debug_assertions)), windows_subsystem = "windows")]
 
@@ -85,7 +85,7 @@ fn main() {
     }
 
     let vue = Arc::new(Mutex::new(liaison::Vue::default()));
-    // Icônes de Claude et de Codex, si ces programmes sont installés sur ce PC. Aucune n'est livrée avec Fanal.
+    // Icônes de Claude et de Codex, si ces programmes sont installés sur ce PC. Aucune n'est livrée avec l'appli.
     vue.lock().unwrap().logos = ia::PROGRAMMES.map(|(n, id)| image::programme_installe(n, id).and_then(|i| image::icone(&i)));
     // Vos propres personnages, dans le dossier « personnages » à côté de l'appli.
     let dossier = std::env::var_os("FANAL_PERSONNAGES").map(Into::into).or_else(|| Some(std::env::current_exe().ok()?.with_file_name("personnages"))).unwrap_or_default();
