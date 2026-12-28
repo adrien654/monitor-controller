@@ -6,7 +6,7 @@ use windows::Win32::Networking::WinHttp::*;
 struct Poignee(*mut c_void);
 impl Poignee {
     fn nouvelle(p: *mut c_void) -> Result<Self, String> {
-        if p.is_null() { Err("connexion impossible".into()) } else { Ok(Self(p)) }
+        if p.is_null() { Err(t!("connexion impossible", "cannot connect").into()) } else { Ok(Self(p)) }
     }
 }
 impl Drop for Poignee {
@@ -27,7 +27,7 @@ pub struct Demande<'a> {
 
 /// Renvoie le code HTTP et le contenu. `avance` reçoit les octets lus et le total annoncé (0 si inconnu).
 pub fn demander(d: &Demande, avance: &mut dyn FnMut(usize, usize)) -> Result<(u32, Vec<u8>), String> {
-    let rate = |_| format!("{} est injoignable", d.hote);
+    let rate = |_| tf!("{} est injoignable", "{} cannot be reached", d.hote);
     unsafe {
         let session = Poignee::nouvelle(WinHttpOpen(w!("Fanal"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, PCWSTR::null(), PCWSTR::null(), 0))?;
         WinHttpSetTimeouts(session.0, 10_000, 10_000, 15_000, 30_000).map_err(rate)?;
@@ -53,7 +53,7 @@ pub fn demander(d: &Demande, avance: &mut dyn FnMut(usize, usize)) -> Result<(u3
             let (mut n, mut taille) = (0u32, 4u32);
             WinHttpQueryHeaders(r.0, quoi | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut n as *mut u32 as *mut c_void), &mut taille, std::ptr::null_mut()).ok().map(|_| n)
         };
-        let statut = nombre(WINHTTP_QUERY_STATUS_CODE).ok_or("réponse illisible")?;
+        let statut = nombre(WINHTTP_QUERY_STATUS_CODE).ok_or(t!("réponse illisible", "unreadable answer"))?;
         let total = nombre(WINHTTP_QUERY_CONTENT_LENGTH).unwrap_or(0) as usize;
         let mut o = vec![];
         let mut t = [0u8; 16384];
@@ -65,7 +65,7 @@ pub fn demander(d: &Demande, avance: &mut dyn FnMut(usize, usize)) -> Result<(u3
             }
             o.extend(&t[..n as usize]);
             if o.len() > d.max {
-                return Err("réponse anormalement grosse".into());
+                return Err(t!("réponse anormalement grosse", "unexpectedly large answer").into());
             }
             avance(o.len(), total);
         }

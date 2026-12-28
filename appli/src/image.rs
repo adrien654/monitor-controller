@@ -135,6 +135,26 @@ pub fn icone(im: &RgbaImage) -> Option<Vec<u8>> {
     Some(o)
 }
 
+/// Octets d'une pose de personnage, 56 x 44 points, et nombre de poses.
+pub const POSE: usize = 308;
+pub const POSES: usize = 10;
+
+/// Personnage à la place de Bip : une image de 560 x 44 points, ses dix poses côte à côte, clair sur fond sombre ou transparent.
+pub fn personnage(fichier: &std::path::Path) -> Option<Vec<u8>> {
+    let im = image::open(fichier).ok()?.to_rgba8();
+    if im.dimensions() != (56 * POSES as u32, 44) {
+        return None;
+    }
+    let mut o = vec![0u8; POSE * POSES];
+    for (x, y, p) in im.enumerate_pixels() {
+        if p[3] > 127 && p[0] as u32 + p[1] as u32 + p[2] as u32 > 384 {
+            let (pose, x) = (x as usize / 56, x as usize % 56);
+            o[pose * POSE + y as usize * 7 + x / 8] |= 1 << (x % 8);
+        }
+    }
+    Some(o)
+}
+
 /// Icône d'un programme installé, telle que Windows l'affiche dans le menu Démarrer. Rien n'est livré avec l'appli.
 /// `id` : début de l'identifiant du programme, plus sûr que son nom, qui peut changer.
 pub fn programme_installe(nom: &str, id: &str) -> Option<RgbaImage> {
@@ -193,6 +213,18 @@ mod tests {
         assert!(part(&o, 0) < 20 && part(&o, 68) > 95);
         let o = convertir(&im, &Reglage { inverser: true, ..Default::default() });
         assert!(part(&o, 0) > 80 && part(&o, 68) < 5);
+    }
+
+    #[test]
+    fn personnages() {
+        let f = std::env::temp_dir().join(format!("fanal-perso-{}.png", std::process::id()));
+        // Un seul point clair : pose 3, colonne 9, ligne 2.
+        RgbaImage::from_fn(560, 44, |x, y| image::Rgba(if (x, y) == (3 * 56 + 9, 2) { [255, 255, 255, 255] } else { [0, 0, 0, 0] })).save(&f).unwrap();
+        let o = personnage(&f).unwrap();
+        assert_eq!((o.len(), o.iter().filter(|x| **x != 0).count(), o[3 * POSE + 2 * 7 + 1]), (3080, 1, 2));
+        RgbaImage::new(100, 44).save(&f).unwrap();
+        assert!(personnage(&f).is_none());
+        let _ = std::fs::remove_file(f);
     }
 
     #[test]

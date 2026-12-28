@@ -16,7 +16,7 @@ use windows::Win32::Security::Cryptography::{CryptProtectData, CryptUnprotectDat
 
 pub const JOURS: usize = 30;
 /// Page de création de la clé, déjà remplie : statistiques et liste des sites, en lecture.
-pub const CREER_CLE: &str = "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%5D&accountId=%2A&zoneId=all&name=Fanal";
+pub const CREER_CLE: &str = "https://dash.cloudflare.com/profile/api-tokens?permissionGroupKeys=%5B%7B%22key%22%3A%22analytics%22%2C%22type%22%3A%22read%22%7D%2C%7B%22key%22%3A%22zone%22%2C%22type%22%3A%22read%22%7D%5D&accountId=%2A&zoneId=all&name=Monitor%20Controller";
 
 type Historique = BTreeMap<String, u32>;
 
@@ -140,12 +140,12 @@ fn demander(cle: &str, chemin: &str, corps: Option<&str>) -> Result<serde_json::
     let d = http::Demande { hote: "api.cloudflare.com", chemin, cle: Some(cle), corps, redirections: false, max: 4 << 20 };
     let (statut, o) = http::demander(&d, &mut |_, _| {})?;
     if [400, 401, 403].contains(&statut) {
-        return Err("Cloudflare refuse cette clé".into());
+        return Err(t!("Cloudflare refuse cette clé", "Cloudflare rejects this key").into());
     }
-    let v: serde_json::Value = serde_json::from_slice(&o).map_err(|_| format!("réponse illisible de Cloudflare ({statut})"))?;
+    let v: serde_json::Value = serde_json::from_slice(&o).map_err(|_| tf!("réponse illisible de Cloudflare ({statut})", "unreadable answer from Cloudflare ({statut})"))?;
     match v["errors"][0]["message"].as_str() {
-        Some(m) => Err(format!("Cloudflare répond : {}", m.chars().take(160).collect::<String>())),
-        None if statut != 200 => Err(format!("Cloudflare répond par l'erreur {statut}")),
+        Some(m) => Err(tf!("Cloudflare répond : {}", "Cloudflare answers: {}", m.chars().take(160).collect::<String>())),
+        None if statut != 200 => Err(tf!("Cloudflare répond par l'erreur {statut}", "Cloudflare answers with error {statut}")),
         None => Ok(v),
     }
 }
@@ -178,7 +178,7 @@ fn relever(cle: &str, site: &str, zone: &mut Option<String>, h: &mut Historique)
     if zone.is_none() {
         *zone = lire_zone(&demander(cle, &format!("/client/v4/zones?name={site}"), None)?);
     }
-    let Some(z) = zone.as_deref() else { return Err(format!("cette clé ne donne pas accès à {site}")) };
+    let Some(z) = zone.as_deref() else { return Err(tf!("cette clé ne donne pas accès à {site}", "this key gives no access to {site}")) };
     let jour = aujourdhui();
     // Les deux derniers jours connus sont relus : ils n'étaient peut-être pas terminés.
     let connus = h.keys().next_back().and_then(|d| (0..400).find(|n| date(jour - n) == *d));
@@ -195,7 +195,7 @@ fn relever(cle: &str, site: &str, zone: &mut Option<String>, h: &mut Historique)
             date(debut), date(fin)
         ))?;
         if !lire_jours(&v, h) {
-            return Err(format!("cette clé ne donne pas accès aux statistiques de {site}"));
+            return Err(tf!("cette clé ne donne pas accès aux statistiques de {site}", "this key gives no access to the analytics of {site}"));
         }
         debut = fin + 1;
     }

@@ -50,10 +50,10 @@ fn nom_de_session(json: &str) -> Option<String> {
 pub fn recevoir(qui: &str, quoi: &str, essai: bool) {
     let q = usize::from(qui.eq_ignore_ascii_case("codex"));
     let (n, texte) = match quoi {
-        "attend" => (q * 2 + 1, "attend"),
-        "travaille" => (4, "travaille"),
-        "arret" => (4, "s'arrête"),
-        _ => (q * 2, "a fini"),
+        "attend" => (q * 2 + 1, t!("attend", "is waiting")),
+        "travaille" => (4, t!("travaille", "is working")),
+        "arret" => (4, t!("s'arrête", "stops")),
+        _ => (q * 2, t!("a fini", "is done")),
     };
     if let (Some(d), Some(s)) = (a_cote("sessions-en-cours"), if quoi == "attend" { None } else { session() }) {
         let f = d.join(format!("{q}-{s}"));
@@ -125,9 +125,9 @@ fn compter(d: &Path, allumage: SystemTime) -> [u8; 2] {
 fn noter(quoi: &str, recu: bool) {
     let Some(f) = a_cote("signaux.txt") else { return };
     let h = unsafe { GetLocalTime() };
-    let suite = if recu { "transmis à l'écran" } else { "appli fermée, rien d'affiché" };
+    let suite = if recu { t!("transmis à l'écran", "sent to the screen") } else { t!("appli fermée, rien d'affiché", "app closed, nothing shown") };
     let avant = std::fs::read_to_string(&f).unwrap_or_default();
-    let ligne = format!("{:02}/{:02} à {:02}:{:02}:{:02} : {quoi}, {suite}", h.wDay, h.wMonth, h.wHour, h.wMinute, h.wSecond);
+    let ligne = format!("{:02}/{:02}, {:02}:{:02}:{:02} : {quoi}, {suite}", h.wDay, h.wMonth, h.wHour, h.wMinute, h.wSecond);
     let mut lignes: Vec<&str> = avant.lines().collect();
     lignes.push(&ligne);
     let _ = std::fs::write(f, lignes[lignes.len().saturating_sub(20)..].join("\n") + "\n");

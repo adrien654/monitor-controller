@@ -1,2 +1,2 @@
 #pragma once
-#define FANAL_VERSION "1.0.0"
+#define FANAL_VERSION "1.1.0"

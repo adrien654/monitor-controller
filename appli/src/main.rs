@@ -2,6 +2,8 @@
 //! Fenêtre fermée, l'appli reste près de l'horloge pour continuer à envoyer les mesures.
 #![cfg_attr(not(any(test, debug_assertions)), windows_subsystem = "windows")]
 
+#[macro_use]
+mod langue;
 mod http;
 mod ia;
 mod image;
@@ -48,6 +50,7 @@ pub fn ramener() -> bool {
 fn main() {
     // Un seul exemplaire : relancer l'appli ouvre la fenêtre de celui qui tourne. Les essais restent à part.
     let essai = std::env::var_os("FANAL_SIMU").is_some();
+    langue::charger();
     // Appelé par un assistant (Claude Code, Codex) : prévient l'appli si elle tourne, puis s'arrête.
     let args: Vec<String> = std::env::args().collect();
     if let Some(i) = args.iter().position(|a| a == "--ia") {
@@ -84,6 +87,9 @@ fn main() {
     let vue = Arc::new(Mutex::new(liaison::Vue::default()));
     // Icônes de Claude et de Codex, si ces programmes sont installés sur ce PC. Aucune n'est livrée avec Fanal.
     vue.lock().unwrap().logos = ia::PROGRAMMES.map(|(n, id)| image::programme_installe(n, id).and_then(|i| image::icone(&i)));
+    // Vos propres personnages, dans le dossier « personnages » à côté de l'appli.
+    let dossier = std::env::var_os("FANAL_PERSONNAGES").map(Into::into).or_else(|| Some(std::env::current_exe().ok()?.with_file_name("personnages"))).unwrap_or_default();
+    vue.lock().unwrap().persos = ["claude.png", "codex.png"].map(|n| image::personnage(&dossier.join(n)));
     let v = vue.clone();
     std::thread::spawn(move || {
         let mut capteurs = temperatures::Capteurs::new();
@@ -120,7 +126,7 @@ fn main() {
     });
 
     let menu = Menu::new();
-    let (ouvrir, quitter) = (MenuItem::new("Ouvrir", true, None), MenuItem::new("Quitter", true, None));
+    let (ouvrir, quitter) = (MenuItem::new(t!("Ouvrir", "Open"), true, None), MenuItem::new(t!("Quitter", "Quit"), true, None));
     let _ = menu.append_items(&[&ouvrir, &quitter]);
     let (id_ouvrir, id_quitter) = (ouvrir.id().clone(), quitter.id().clone());
     MenuEvent::set_event_handler(Some(move |e: MenuEvent| {
@@ -136,7 +142,7 @@ fn main() {
         }
     }));
     let i = ui::icone();
-    let mut icone = TrayIconBuilder::new().with_tooltip("Écran OLED").with_menu(Box::new(menu)).with_menu_on_left_click(false);
+    let mut icone = TrayIconBuilder::new().with_tooltip("Monitor Controller").with_menu(Box::new(menu)).with_menu_on_left_click(false);
     if let Ok(i) = Icon::from_rgba(i.rgba, i.width, i.height) {
         icone = icone.with_icon(i);
     }
@@ -151,6 +157,8 @@ fn main() {
             let _ = ui::ouvrir(vue.clone(), tx.clone(), tx_visites.clone());
             *FENETRE.lock().unwrap() = None;
             vue.lock().unwrap().fenetre = false;
+            ouvrir.set_text(t!("Ouvrir", "Open"));      // la langue a pu changer
+            quitter.set_text(t!("Quitter", "Quit"));
             continue;
         }
         if unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 <= 0 {

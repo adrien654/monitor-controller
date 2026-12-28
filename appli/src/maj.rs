@@ -47,16 +47,16 @@ pub fn empreinte(o: &[u8]) -> String {
 }
 
 fn lire_version(json: &[u8]) -> Result<Option<Nouvelle>, String> {
-    let v: serde_json::Value = serde_json::from_slice(json).map_err(|_| "réponse illisible de GitHub")?;
+    let v: serde_json::Value = serde_json::from_slice(json).map_err(|_| t!("réponse illisible de GitHub", "unreadable answer from GitHub"))?;
     let version = v["tag_name"].as_str().unwrap_or("").trim_start_matches('v').to_owned();
     if !plus_recente(&version, VERSION) {
         return Ok(None);
     }
-    let f = v["assets"].as_array().into_iter().flatten().find(|f| f["name"] == "Fanal.exe").ok_or("cette version ne contient pas Fanal.exe")?;
+    let f = v["assets"].as_array().into_iter().flatten().find(|f| f["name"] == "Fanal.exe").ok_or(t!("cette version ne contient pas Fanal.exe", "this release does not contain Fanal.exe"))?;
     // GitHub calcule cette empreinte lui-même quand le fichier est déposé.
-    let empreinte = f["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|e| e.len() == 64).ok_or("empreinte absente")?;
+    let empreinte = f["digest"].as_str().and_then(|d| d.strip_prefix("sha256:")).filter(|e| e.len() == 64).ok_or(t!("empreinte absente", "missing checksum"))?;
     let debut = format!("/{DEPOT}/releases/download/");
-    let chemin = f["browser_download_url"].as_str().and_then(|u| u.strip_prefix("https://github.com")).filter(|c| c.starts_with(&debut)).ok_or("adresse inattendue")?;
+    let chemin = f["browser_download_url"].as_str().and_then(|u| u.strip_prefix("https://github.com")).filter(|c| c.starts_with(&debut)).ok_or(t!("adresse inattendue", "unexpected address"))?;
     Ok(Some(Nouvelle { version, chemin: chemin.into(), empreinte: empreinte.to_lowercase() }))
 }
 
@@ -64,9 +64,9 @@ pub fn chercher() -> Maj {
     let d = http::Demande { hote: "api.github.com", chemin: &format!("/repos/{DEPOT}/releases/latest"), cle: None, corps: None, redirections: true, max: 4 << 20 };
     let r = http::demander(&d, &mut |_, _| {}).and_then(|(statut, o)| match statut {
         200 => lire_version(&o),
-        404 => Err("aucune version publiée pour l'instant".into()),
-        403 | 429 => Err("GitHub demande d'attendre un peu avant de réessayer".into()),
-        n => Err(format!("GitHub répond par l'erreur {n}")),
+        404 => Err(t!("aucune version publiée pour l'instant", "no release published yet").into()),
+        403 | 429 => Err(t!("GitHub demande d'attendre un peu avant de réessayer", "GitHub asks to wait a little before trying again").into()),
+        n => Err(tf!("GitHub répond par l'erreur {n}", "GitHub answers with error {n}")),
     });
     match r {
         Ok(Some(n)) => Maj::Disponible(n),
@@ -80,14 +80,14 @@ pub fn installer(n: &Nouvelle, avance: &mut dyn FnMut(u8)) -> Result<(), String>
     let d = http::Demande { hote: "github.com", chemin: &n.chemin, cle: None, corps: None, redirections: true, max: 80 << 20 };
     let (statut, o) = http::demander(&d, &mut |lu, total| avance((lu * 100 / total.max(lu).max(1)) as u8))?;
     if statut != 200 {
-        return Err(format!("téléchargement refusé ({statut})"));
+        return Err(tf!("téléchargement refusé ({statut})", "download refused ({statut})"));
     }
     if empreinte(&o) != n.empreinte {
-        return Err("le fichier reçu ne correspond pas à son empreinte".into());
+        return Err(t!("le fichier reçu ne correspond pas à son empreinte", "the downloaded file does not match its checksum").into());
     }
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
     let (neuf, vieux) = (exe.with_extension("nouveau"), ancienne(&exe));
-    let dire = |e: std::io::Error| format!("écriture impossible dans le dossier de l'appli : {e}");
+    let dire = |e: std::io::Error| tf!("écriture impossible dans le dossier de l'appli : {e}", "cannot write to the app's folder: {e}");
     std::fs::write(&neuf, o).map_err(dire)?;
     let _ = std::fs::remove_file(&vieux);
     // Windows accepte de renommer un programme qui tourne, mais pas de l'écraser.

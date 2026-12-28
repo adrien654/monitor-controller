@@ -16,7 +16,9 @@ struct Reglages {
   uint8_t active[NB_PAGES] = {1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 1, 1};
   uint8_t secondes[NB_PAGES] = {14, 9, 10, 7, 7, 10, 10, 12, 8, 10, 12, 9};
   uint32_t objectif = 0;                           // 0 : prochain palier automatique
-  char depot[101] = "";                            // projet GitHub suivi, « proprietaire/projet » ; vide : aucun
+  static const int MAX_DEPOTS = 5;
+  char depots[MAX_DEPOTS][101] = {};               // projets GitHub suivis, « proprietaire/projet », les vides à la fin
+  uint8_t langue = 1;                              // 0 français, 1 anglais ; l'appli envoie la sienne
   // Dalle : 0 SSD1306 128x64, 1 SH1106 128x64, 2 SSD1306 128x32, 3 SSD1309 128x64
   uint8_t modele = 0;
   uint8_t couleur = 0;                             // 0 jaune et bleu, 1 bleu, 2 blanc, 3 jaune, 4 vert
@@ -58,7 +60,8 @@ struct Reglages {
     else if (!strcmp(mot, "objectif")) objectif = borner(n, 0, 100000000);
     else if (!strcmp(mot, "modele")) modele = borner(n, 0, 3);
     else if (!strcmp(mot, "couleur")) couleur = borner(n, 0, 4);
-    else if (!strcmp(mot, "depot")) { if (depotValable(v)) strcpy(depot, v); }
+    else if (!strcmp(mot, "depot")) lireDepots(v);
+    else if (!strcmp(mot, "langue")) langue = borner(n, 0, 1);
     else if (!strcmp(mot, "titre")) lireTexte(v, titre, sizeof titre);
     else if (!strcmp(mot, "texte")) lireTexte(v, texte, sizeof texte);
     else if (mot[0] == 'p' && mot[1] >= '0' && mot[1] <= '9') {
@@ -71,9 +74,10 @@ struct Reglages {
   }
 
   int ecrire(char *s, size_t taille) const {
-    int l = snprintf(s, taille, "allume=%d lum=%d sens=%d fete=%d paliers=%d inter=%d objectif=%lu alerte=%d seuil=%d rythme=%d trans=%d passage=%d reflets=%d vagues=%d poussieres=%d claude=%d travail=%d modele=%d couleur=%d depot=%s", allume, luminosite, retourne,
+    int l = snprintf(s, taille, "allume=%d lum=%d sens=%d fete=%d paliers=%d inter=%d objectif=%lu alerte=%d seuil=%d rythme=%d trans=%d passage=%d reflets=%d vagues=%d poussieres=%d claude=%d travail=%d modele=%d couleur=%d langue=%d depot=", allume, luminosite, retourne,
                      fete, paliers, intervalle, (unsigned long)objectif, alerte, seuil, rythme,
-                     transition, passage, reflets, vagues, poussieres, claude, travail, modele, couleur, depot);
+                     transition, passage, reflets, vagues, poussieres, claude, travail, modele, couleur, langue);
+    for (int i = 0; i < nbDepots(); i++) l += snprintf(s + l, taille - l, "%s%s", i ? "," : "", depots[i]);
     for (int i = 0; i < NB_PAGES; i++) l += snprintf(s + l, taille - l, " p%d=%d,%d", i, active[i], secondes[i]);
     l += snprintf(s + l, taille - l, " titre=");
     l += enHexa(titre, s + l, taille - l);
@@ -112,7 +116,24 @@ struct Reglages {
     }
   }
 
-  // « proprietaire/projet », avec les seuls signes que GitHub accepte : ce texte entre dans une adresse. Vide : aucun projet.
+  int nbDepots() const { int n = 0; while (n < MAX_DEPOTS && depots[n][0]) n++; return n; }
+
+  // Projets séparés par des virgules. Un nom incorrect ou en double est écarté.
+  void lireDepots(char *v) {
+    char neufs[MAX_DEPOTS][101] = {};
+    int n = 0;
+    while (v && n < MAX_DEPOTS) {
+      char *suite = strchr(v, ',');
+      if (suite) *suite++ = 0;
+      bool bon = *v && depotValable(v);
+      for (int i = 0; i < n; i++) if (!strcmp(neufs[i], v)) bon = false;
+      if (bon) strcpy(neufs[n++], v);
+      v = suite;
+    }
+    memcpy(depots, neufs, sizeof depots);
+  }
+
+  // « proprietaire/projet », avec les seuls signes que GitHub accepte : ce texte entre dans une adresse.
   static bool depotValable(const char *s) {
     int barres = 0;
     size_t n = strlen(s);

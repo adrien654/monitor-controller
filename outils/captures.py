@@ -1,4 +1,4 @@
-"""Image de la documentation : quelques pages, dessinées par la simulation. Usage : captures.py simulation.exe docs/pages.png     (pip install pillow)"""
+"""Image de la documentation : quelques pages, dessinées par la simulation. Usage : captures.py simulation.exe docs/pages.png ; en anglais avec FANAL_EN=1     (pip install pillow)"""
 import subprocess, sys, tempfile
 from pathlib import Path
 from PIL import Image

@@ -25,7 +25,7 @@ constexpr uint32_t MINUTE = 60000;
 constexpr uint32_t ECART_MIN = MINUTE;             // entre deux lectures demandées : GitHub en accepte 60 par heure
 constexpr uint32_t PAUSE_REFUS = 20 * MINUTE;      // quand GitHub répond qu'on demande trop
 constexpr size_t TAILLE_MAX = 4 * 1024 * 1024;      // au-delà, la réponse n'est pas celle attendue
-constexpr char NOM_POINT_ACCES[] = "Ecran OLED";
+constexpr char NOM_POINT_ACCES[] = "Monitor Controller";
 
 extern const uint8_t CERTIFICATS[] asm("_binary_src_certificats_bin_start");
 
@@ -132,10 +132,14 @@ void ecranActualiser() {
 
 // ---------- Lecture de GitHub, dans une tâche à part pour ne jamais figer l'animation ----------
 QueueHandle_t resultats;
-Bilan connu = {};                                 // dernier bilan enregistré dans la carte
+typedef char Depots[Reglages::MAX_DEPOTS][101];
+struct Lecture { char depot[101]; int code; Bilan bilan; };         // une réponse de GitHub, ou son refus
+struct Garde { char depot[101]; Bilan bilan; };                    // ce que la carte retient d'un projet
+Garde connus[Reglages::MAX_DEPOTS] = {};
+int codes[Reglages::MAX_DEPOTS] = {};              // 404 : ce projet n'existe pas, ou il est privé ; 0 : pas encore lu
 volatile bool enLigne = false;
-volatile int dernierCode = 0;                      // 404 : ce projet n'existe pas, ou il est privé
-volatile bool depotChange = false;                 // un autre projet a été choisi
+Depots depotsSuivis = {};                          // partagés avec la tâche du réseau, sous verrou
+portMUX_TYPE verrou = portMUX_INITIALIZER_UNLOCKED;
 
 // Reçoit la réponse et la passe à qui la lit, octet par octet.
 template <class Lit> class Lecteur : public Stream {
@@ -197,15 +201,17 @@ template <class Lit> int lireAdresse(const String &url, Lit &lit) {
   return code;
 }
 
-int lireGithub(const char *depot, Compteur &compteur) {
+int lireGithub(const char *depot, Compteur &compteur, int &demandes) {
   const String base = String("https://api.github.com/repos/") + depot;
   ChercheEtoiles etoiles;
+  demandes = 1;
   int code = lireAdresse(base, etoiles);
   if (code != 200) return code;
   if (!etoiles.trouve) return -100;
   compteur.bilan.etoiles = etoiles.nombre;
   for (int page = 1; page <= 10; page++) {
     compteur.nouvellePage();
+    demandes++;
     code = lireAdresse(base + "/releases?per_page=100&page=" + page, compteur);
     if (code != 200) return code;
     if (!compteur.complet()) return -100;
@@ -214,15 +220,13 @@ int lireGithub(const char *depot, Compteur &compteur) {
   return code;
 }
 
-// Attend, mais pas si un autre projet est choisi entre-temps, ou si l'appli demande une lecture.
-void attendreReseau(uint32_t ms, bool surDemande) {
-  const uint32_t debut = millis();
-  while (millis() - debut < ms && !depotChange)
-    if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000)) && surDemande) return;
-}
-
+// Chaque projet a son échéance. GitHub accepte 60 demandes par heure : avec plusieurs projets, on espace d'autant.
 void tacheReseau(void *) {
-  uint32_t dernierSucces = millis();
+  struct Vu { char depot[101]; uint32_t quand, attente; int demandes; };
+  static Vu vus[Reglages::MAX_DEPOTS] = {}, avant[Reglages::MAX_DEPOTS];
+  static Lecture l;
+  uint32_t dernierSucces = millis(), refus = 0;
+  bool force = false;
   for (;;) {
     if (WiFi.status() != WL_CONNECTED) {
       enLigne = false;
@@ -233,47 +237,62 @@ void tacheReseau(void *) {
       continue;
     }
     if (!memoire.getBool("valide", false)) memoire.putBool("valide", true);
-    char depot[sizeof reglages.depot];
-    depotChange = false;
-    strlcpy(depot, reglages.depot, sizeof depot);
-    if (!depot[0]) { enLigne = true; dernierSucces = millis(); attendreReseau(60 * MINUTE, false); continue; }
+    // L'appli peut demander une lecture avant l'heure, mais jamais plus d'une par minute et par projet.
+    if (ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(1000))) force = true;
+    if (refus && millis() - refus < PAUSE_REFUS) { dernierSucces = millis(); force = false; continue; }
+    refus = 0;
+
+    memcpy(avant, vus, sizeof avant);
+    memset(vus, 0, sizeof vus);
+    portENTER_CRITICAL(&verrou);
+    for (int i = 0; i < Reglages::MAX_DEPOTS; i++) memcpy(vus[i].depot, depotsSuivis[i], sizeof vus[i].depot);
+    portEXIT_CRITICAL(&verrou);
+    int nb = 0, demandes = 0;
+    for (Vu &v : vus) {
+      if (!v.depot[0]) break;
+      nb++;
+      for (const Vu &a : avant) if (!strcmp(a.depot, v.depot)) v = a;
+      demandes += v.demandes ? v.demandes : 2;
+    }
+    if (!nb) { enLigne = true; dernierSucces = millis(); force = false; continue; }
+    const uint32_t ecart = max((uint32_t)reglages.intervalle, (uint32_t)(demandes * 60 / 50 + 1)) * MINUTE;
+    // Un seul projet par passage : la liste a pu changer pendant la lecture.
+    int choix = -1;
+    for (int i = 0; i < nb && choix < 0; i++) {
+      const Vu &v = vus[i];
+      const uint32_t age = millis() - v.quand;
+      if (!v.demandes || age >= (v.attente ? v.attente : ecart) || (force && age >= ECART_MIN && demandes * 2 < 50)) choix = i;
+    }
+    if (choix < 0) { force = false; continue; }
+
+    Vu &v = vus[choix];
     Compteur compteur;
     const uint32_t depart = millis();
-    int code = lireGithub(depot, compteur);
-    Serial.printf("GitHub : %d, total %u, etoiles %u, %u ms, memoire libre %u\n", code, compteur.bilan.total, compteur.bilan.etoiles, (unsigned)(millis() - depart), ESP.getFreeHeap());
-    if (depotChange) continue;                     // ces chiffres sont ceux de l'ancien projet
-    enLigne = code == 200;
-    dernierCode = code;
-    if (code < 0 && code != -100) tlsLeger = !tlsLeger;   // -100 : connexion bonne, réponse incomplète
-    if (enLigne) {
-      dernierSucces = millis();
-      xQueueOverwrite(resultats, &compteur.bilan);
-      attendreReseau(ECART_MIN, false);
-      // L'appli peut demander une lecture avant l'heure, mais jamais plus d'une par minute.
-      attendreReseau((reglages.intervalle - 1) * MINUTE, true);
-    } else if (code == 403 || code == 429) {
-      dernierSucces = millis();
-      attendreReseau(PAUSE_REFUS, false);
-    } else if (code == 404) {
-      dernierSucces = millis();
-      attendreReseau(30 * MINUTE, false);
-    } else {
-      // Réseau présent mais rien ne passe depuis une heure : on repart de zéro.
-      if (millis() - dernierSucces > 60 * MINUTE) ESP.restart();
-      attendreReseau(MINUTE, false);
-    }
+    strcpy(l.depot, v.depot);
+    l.code = lireGithub(v.depot, compteur, v.demandes);
+    l.bilan = compteur.bilan;
+    Serial.printf("GitHub : %d, total %u, etoiles %u, %u ms, memoire libre %u\n", l.code, l.bilan.total, l.bilan.etoiles, (unsigned)(millis() - depart), ESP.getFreeHeap());
+    v.quand = millis();
+    v.attente = l.code == 200 ? 0 : l.code == 404 ? 30 * MINUTE : MINUTE;
+    if (l.code < 0 && l.code != -100) tlsLeger = !tlsLeger;   // -100 : connexion bonne, réponse incomplète
+    if (l.code == 403 || l.code == 429) refus = millis() | 1;
+    if (l.code == 200 || l.code == 404 || refus) dernierSucces = millis();
+    enLigne = l.code == 200 || l.code == 404;
+    xQueueSend(resultats, &l, pdMS_TO_TICKS(5000));
+    // Réseau présent mais rien ne passe depuis une heure : on repart de zéro.
+    if (millis() - dernierSucces > 60 * MINUTE) ESP.restart();
   }
 }
 
 // ---------- Dialogue avec l'appli ----------
 void enregistrerReglages() {
-  static char s[1300];
+  static char s[1400];
   reglages.ecrire(s, sizeof s);
   memoire.putString("reglages", s);
 }
 
-char depotSuivi[sizeof reglages.depot] = "";
 uint8_t imagePerso[2048], logos[Scenes::NB_IA][200];
+const char *const CLES_BILANS[Reglages::MAX_DEPOTS] = {"bilan0", "bilan1", "bilan2", "bilan3", "bilan4"};
 const char *const CLES_LOGOS[Scenes::NB_IA] = {"logo0", "logo1"};
 
 class Appli : public Protocole {
@@ -292,14 +311,25 @@ class Appli : public Protocole {
   void envoyer(const char *s, size_t n) override { Serial.write((const uint8_t *)s, n); }
   void appliquer() override {
     modifie = millis() | 1;
-    if (strcmp(depotSuivi, reglages.depot)) {
-      strcpy(depotSuivi, reglages.depot);
-      connu = Bilan();
-      memoire.remove("bilan");
-      scenes.oublier();
-      dernierCode = 0;
-      depotChange = true;
-      if (reseau) xTaskNotifyGive(reseau);
+    if (memcmp(depotsSuivis, reglages.depots, sizeof depotsSuivis)) {
+      static Depots avant;
+      static Garde gardes[Reglages::MAX_DEPOTS];
+      int lus[Reglages::MAX_DEPOTS] = {};
+      memcpy(avant, depotsSuivis, sizeof avant);
+      memset(gardes, 0, sizeof gardes);
+      for (int i = 0; i < reglages.nbDepots(); i++)
+        for (int j = 0; j < Reglages::MAX_DEPOTS; j++)
+          if (!strcmp(avant[j], reglages.depots[i])) { gardes[i] = connus[j]; lus[i] = codes[j]; }
+      for (int i = 0; i < Reglages::MAX_DEPOTS; i++) {
+        if (!memcmp(&gardes[i], &connus[i], sizeof gardes[i])) continue;
+        if (gardes[i].depot[0]) memoire.putBytes(CLES_BILANS[i], &gardes[i], sizeof gardes[i]); else memoire.remove(CLES_BILANS[i]);
+      }
+      memcpy(connus, gardes, sizeof connus);
+      memcpy(codes, lus, sizeof codes);
+      scenes.ranger(avant);
+      portENTER_CRITICAL(&verrou);
+      memcpy(depotsSuivis, reglages.depots, sizeof depotsSuivis);
+      portEXIT_CRITICAL(&verrou);
     }
     static uint8_t sens = 255, lum = 0, allume = 1, modele = 255;
     if (sens != reglages.retourne || modele != reglages.modele) ecranDemarrer();
@@ -311,8 +341,9 @@ class Appli : public Protocole {
     const bool joint = WiFi.status() == WL_CONNECTED;
     char nom[70] = "";
     if (joint) Reglages::enHexa(WiFi.SSID().c_str(), nom, sizeof nom);
-    snprintf(s, taille, "version=" FANAL_VERSION " code=%d etoiles=%lu ecran=%d wifi=%d force=%d nom=%s github=%d total=%lu enregistre=%d depot=%s", dernierCode, (unsigned long)connu.etoiles, ecranAdresse != 0, joint,
-             joint ? (int)WiFi.RSSI() : 0, nom, enLigne, (unsigned long)connu.total, modifie == 0, reglages.depot);
+    int l = snprintf(s, taille, "version=" FANAL_VERSION " ecran=%d wifi=%d force=%d nom=%s enregistre=%d projets=", ecranAdresse != 0, joint, joint ? (int)WiFi.RSSI() : 0, nom, modifie == 0);
+    for (int i = 0; i < reglages.nbDepots(); i++)
+      l += snprintf(s + l, taille - l, "%s%s:%d:%lu:%lu", i ? "," : "", reglages.depots[i], codes[i], (unsigned long)connus[i].bilan.total, (unsigned long)connus[i].bilan.etoiles);
   }
   const char *wifi(const char *nom, const char *passe) override {
     Acces a;
@@ -405,15 +436,16 @@ String echapper(const String &s) {
 }
 
 const char PAGE_DEBUT[] =
-  "<!doctype html><html lang=fr><meta charset=utf-8><meta name=viewport content='width=device-width'>"
+  "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width'>"
   "<title>Wi-Fi</title><style>body{font:17px sans-serif;max-width:22em;margin:2em auto;padding:0 1em;"
   "background:#1d2027;color:#eee}input,button{font:inherit;width:100%;box-sizing:border-box;padding:.7em;margin:.3em 0 1em;"
   "border-radius:8px;border:1px solid #555;background:#2a2e38;color:#eee}button{background:#ffd23f;color:#111;border:0}</style>"
-  "<h2>Wi-Fi de l'écran</h2>";
+  "<h2>Monitor Controller</h2>";
 
 // Ne rend jamais la main : la carte redémarre une fois le Wi-Fi choisi.
 void reglerWifi() {
   const bool dejaRegle = coffre.existe();
+  anglais = reglages.langue;
   WiFi.mode(WIFI_STA);
   int n = WiFi.scanNetworks();
   String liste, wpa3 = "\n";
@@ -438,22 +470,22 @@ void reglerWifi() {
   uint32_t redemarrage = 0;
   web.on("/", [&] {
     web.send(200, "text/html", String(PAGE_DEBUT) +
-      "<form method=post action=/ok><label>Réseau Wi-Fi (2,4 GHz)<input name=s list=r maxlength=32 required autocomplete=off></label>"
-      "<datalist id=r>" + liste + "</datalist><label>Mot de passe<input name=p type=password minlength=8 maxlength=63 required></label>"
-      "<button>Enregistrer</button></form>");
+      "<form method=post action=/ok><label>" + T("Réseau Wi-Fi (2,4 GHz)", "Wi-Fi network (2.4 GHz)") + "<input name=s list=r maxlength=32 required autocomplete=off></label>"
+      "<datalist id=r>" + liste + "</datalist><label>" + T("Mot de passe", "Password") + "<input name=p type=password minlength=8 maxlength=63 required></label>"
+      "<button>" + T("Enregistrer", "Save") + "</button></form>");
   });
   web.on("/ok", HTTP_POST, [&] {
     const String nom = web.arg("s"), passe = web.arg("p");
     const char *refus = nullptr;
     Acces a;
-    if (!nom.length() || nom.length() > 32) refus = "Nom du réseau incorrect.";
-    else if (passe.length() < 8 || passe.length() > 63) refus = "Le mot de passe doit faire de 8 à 63 caractères.";
-    else if (wpa3.indexOf("\n" + nom + "\n") >= 0) refus = "Ce réseau n'accepte que le WPA3. Activez le mode WPA2/WPA3 sur la box.";
-    else if (!Coffre::deriver(nom.c_str(), passe.c_str(), a) || !coffre.enregistrer(a)) refus = "Enregistrement impossible, recommencez.";
+    if (!nom.length() || nom.length() > 32) refus = T("Nom du réseau incorrect.", "Incorrect network name.");
+    else if (passe.length() < 8 || passe.length() > 63) refus = T("Le mot de passe doit faire de 8 à 63 caractères.", "The password must be 8 to 63 characters long.");
+    else if (wpa3.indexOf("\n" + nom + "\n") >= 0) refus = T("Ce réseau n'accepte que le WPA3. Activez le mode WPA2/WPA3 sur la box.", "This network only accepts WPA3. Turn on WPA2/WPA3 mode on your router.");
+    else if (!Coffre::deriver(nom.c_str(), passe.c_str(), a) || !coffre.enregistrer(a)) refus = T("Enregistrement impossible, recommencez.", "Could not save, please try again.");
     mbedtls_platform_zeroize(&a, sizeof a);
-    if (refus) { web.send(400, "text/html", String(PAGE_DEBUT) + "<p>" + refus + "</p><a href=/ style='color:#ffd23f'>Retour</a>"); return; }
+    if (refus) { web.send(400, "text/html", String(PAGE_DEBUT) + "<p>" + refus + "</p><a href=/ style='color:#ffd23f'>" + T("Retour", "Back") + "</a>"); return; }
     memoire.putBool("valide", false);
-    web.send(200, "text/html", String(PAGE_DEBUT) + "<p>C'est enregistré. L'écran redémarre et se connecte.</p>");
+    web.send(200, "text/html", String(PAGE_DEBUT) + T("<p>C'est enregistré. L'écran redémarre et se connecte.</p>", "<p>Saved. The screen restarts and connects.</p>"));
     redemarrage = millis() | 1;
   });
   web.onNotFound([&] {                             // ouvre la page toute seule sur la plupart des téléphones
@@ -468,13 +500,13 @@ void reglerWifi() {
     web.handleClient();
     appli.suivre();                                // le Wi-Fi peut aussi être choisi depuis l'appli
     memset(image, 0, sizeof image);
-    titre(dejaRegle ? "Wi-Fi introuvable" : "R\x7fglage du Wi-Fi");
-    texte(0, 18, "1. Rejoindre le Wi-Fi");
+    titre(dejaRegle ? T("Wi-Fi introuvable", "Wi-Fi not found") : T("R\x7fglage du Wi-Fi", "Wi-Fi setup"));
+    texte(0, 18, T("1. Rejoindre le Wi-Fi", "1. Join this Wi-Fi"));
     texte(10, 27, NOM_POINT_ACCES);
     char s[24];
     snprintf(s, sizeof s, "Code : %s", code);
     texte(10, 36, s);
-    texte(0, 47, "2. Ouvrir");
+    texte(0, 47, T("2. Ouvrir", "2. Open"));
     texte(10, 56, "http://192.168.4.1");
     ecranActualiser();
     if (redemarrage && millis() - redemarrage > 2000) ESP.restart();
@@ -493,9 +525,9 @@ void setup() {
   Wire.begin(ECRAN_SDA, ECRAN_SCL, 200000);
   delay(100);                                      // l'écran démarre en même temps que la carte
   memoire.begin("fanal", false);
-  static char lus[1300];
+  static char lus[1400];
   if (memoire.isKey("reglages") && memoire.getString("reglages", lus, sizeof lus)) reglages.appliquerTout(lus);
-  strcpy(depotSuivi, reglages.depot);
+  memcpy(depotsSuivis, reglages.depots, sizeof depotsSuivis);
   ecranDemarrer();
   Serial.println(ecranAdresse ? "Ecran trouve" : "Ecran introuvable : verifier SDA (21) et SCL (22)");
 
@@ -509,13 +541,18 @@ void setup() {
   for (int q = 0; q < Scenes::NB_IA; q++)
     if (memoire.isKey(CLES_LOGOS[q]) && memoire.getBytes(CLES_LOGOS[q], logos[q], sizeof logos[q]) == sizeof logos[q]) scenes.poserLogo(q, logos[q]);
   if (memoire.isKey("image") && memoire.getBytes("image", imagePerso, sizeof imagePerso) == sizeof imagePerso) scenes.poserImage(imagePerso);
-  if (memoire.isKey("bilan") && memoire.getBytesLength("bilan") == sizeof connu) {
-    memoire.getBytes("bilan", &connu, sizeof connu);
-    scenes.initial(connu);
+  if (memoire.isKey("bilan")) memoire.remove("bilan");   // rangement de la version 1.0
+  for (int i = 0; i < reglages.nbDepots(); i++) {
+    static Garde g;
+    if (!memoire.isKey(CLES_BILANS[i]) || memoire.getBytesLength(CLES_BILANS[i]) != sizeof g) continue;
+    memoire.getBytes(CLES_BILANS[i], &g, sizeof g);
+    if (strcmp(g.depot, reglages.depots[i])) continue;
+    connus[i] = g;
+    scenes.initial(i, g.bilan);
   }
   Visites visites;
   if (memoire.isKey("visites") && memoire.getBytesLength("visites") == sizeof visites && memoire.getBytes("visites", &visites, sizeof visites)) scenes.visiter(visites);
-  resultats = xQueueCreate(1, sizeof(Bilan));
+  resultats = xQueueCreate(Reglages::MAX_DEPOTS, sizeof(Lecture));
   WiFi.mode(WIFI_STA);
   WiFi.setAutoReconnect(true);
   WiFi.begin(acces.ssid, acces.cle);
@@ -541,15 +578,24 @@ void loop() {
   else if (!appui) appui = millis() | 1;
   else if (millis() - appui > 3000) { coffre.toutEffacer(); ESP.restart(); }
 
-  Bilan b;
-  if (xQueueReceive(resultats, &b, 0) && !depotChange) {
-    if (memcmp(&b, &connu, sizeof b)) {            // seulement en cas de changement : la mémoire flash s'use
-      connu = b;
-      memoire.putBytes("bilan", &b, sizeof b);
+  static Lecture lue;
+  if (xQueueReceive(resultats, &lue, 0))
+    for (int i = 0; i < reglages.nbDepots(); i++) {
+      if (strcmp(lue.depot, reglages.depots[i])) continue;   // retiré entre-temps
+      codes[i] = lue.code;
+      if (lue.code != 200) break;
+      static Garde g;
+      memset(&g, 0, sizeof g);
+      strcpy(g.depot, lue.depot);
+      g.bilan = lue.bilan;
+      if (memcmp(&g, &connus[i], sizeof g)) {      // seulement en cas de changement : la mémoire flash s'use
+        connus[i] = g;
+        memoire.putBytes(CLES_BILANS[i], &g, sizeof g);
+      }
+      scenes.nouveauBilan(i, lue.bilan);
+      break;
     }
-    scenes.nouveauBilan(b);
-  }
-  scenes.horsLigne = reglages.depot[0] && !enLigne && millis() > MINUTE;
+  scenes.horsLigne = reglages.nbDepots() && !enLigne && millis() > MINUTE;
 
   if (millis() - image0 >= 33) {
     image0 = millis();

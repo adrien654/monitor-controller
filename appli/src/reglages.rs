@@ -1,41 +1,45 @@
 //! Copie des réglages de la carte (voir ../../carte/src/reglages.h).
 
-/// Dans l'ordre de la carte.
+/// Dans l'ordre de la carte : nom français, nom anglais.
 pub const PAGES: [(&str, &str); 12] = [
-    ("Téléchargements", "Le nombre total"),
-    ("Projet", "Son nom et le logo de GitHub"),
-    ("Par version", "Une pile de blocs par version"),
-    ("Objectif", "La barre vers le prochain palier"),
-    ("Dernière version", "Son nom et ses téléchargements"),
-    ("Message", "Votre texte"),
-    ("Températures", "CPU et GPU, avec les watts et le ventilateur"),
-    ("Charge", "CPU et GPU en pourcentage, avec la dernière minute"),
-    ("Mémoire", "RAM et mémoire de la carte graphique"),
-    ("Visites", "Les visites du site et le dernier mois"),
-    ("Mon image", "Celle que vous avez envoyée à l'écran"),
-    ("Étoiles", "Celles du projet sur GitHub"),
+    ("Téléchargements", "Downloads"),
+    ("Projet", "Project"),
+    ("Par version", "By release"),
+    ("Objectif", "Goal"),
+    ("Dernière version", "Latest release"),
+    ("Message", "Message"),
+    ("Températures", "Temperatures"),
+    ("Charge", "Load"),
+    ("Mémoire", "Memory"),
+    ("Visites", "Visits"),
+    ("Mon image", "My picture"),
+    ("Étoiles", "Stars"),
 ];
+/// Pages qui montrent un projet GitHub.
+pub const PAGES_GITHUB: [usize; 6] = [0, 1, 2, 3, 4, 11];
+/// Projets suivis au plus (MAX_DEPOTS dans reglages.h).
+pub const DEPOTS_MAX: usize = 5;
 /// Rang des pages dans l'ordre où la fenêtre les présente.
 pub const PAGES_PC: [usize; 3] = [7, 6, 8];
 pub const PAGES_PROJET: [usize; 9] = [0, 11, 3, 4, 2, 1, 9, 10, 5];
 pub const IMAGE: usize = 10;
 pub const VISITES: usize = 9;
 pub const MESSAGE: usize = 5;
-pub const TRANSITIONS: [&str; 7] = ["Mélange", "Blocs", "Rideau", "Losange", "Balayage", "Points", "Aucune"];
+pub const TRANSITIONS: [(&str, &str); 7] = [("Mélange", "Mix"), ("Blocs", "Blocks"), ("Rideau", "Curtain"), ("Losange", "Diamond"), ("Balayage", "Wipe"), ("Points", "Dots"), ("Aucune", "None")];
 /// Dalles prises en charge, dans l'ordre de la carte : nom, puis nombre de lignes.
-pub const MODELES: [(&str, usize); 4] = [
-    ("0,96 pouce, 128 × 64 (SSD1306)", 64),
-    ("1,3 pouce, 128 × 64 (SH1106)", 64),
-    ("0,91 pouce, 128 × 32 (SSD1306)", 32),
-    ("2,42 pouces, 128 × 64 (SSD1309)", 64),
+pub const MODELES: [((&str, &str), usize); 4] = [
+    (("0,96 pouce, 128 × 64 (SSD1306)", "0.96 inch, 128 × 64 (SSD1306)"), 64),
+    (("1,3 pouce, 128 × 64 (SH1106)", "1.3 inch, 128 × 64 (SH1106)"), 64),
+    (("0,91 pouce, 128 × 32 (SSD1306)", "0.91 inch, 128 × 32 (SSD1306)"), 32),
+    (("2,42 pouces, 128 × 64 (SSD1309)", "2.42 inch, 128 × 64 (SSD1309)"), 64),
 ];
 /// Couleur des 16 premières lignes, puis des autres.
-pub const COULEURS: [(&str, [u8; 3], [u8; 3]); 5] = [
-    ("Jaune et bleu", [0xFF, 0xD6, 0x28], [0x46, 0xAA, 0xFF]),
-    ("Bleu", [0x46, 0xAA, 0xFF], [0x46, 0xAA, 0xFF]),
-    ("Blanc", [0xF2, 0xF6, 0xFF], [0xF2, 0xF6, 0xFF]),
-    ("Jaune", [0xFF, 0xD6, 0x28], [0xFF, 0xD6, 0x28]),
-    ("Vert", [0x5C, 0xF0, 0x7A], [0x5C, 0xF0, 0x7A]),
+pub const COULEURS: [((&str, &str), [u8; 3], [u8; 3]); 5] = [
+    (("Jaune et bleu", "Yellow and blue"), [0xFF, 0xD6, 0x28], [0x46, 0xAA, 0xFF]),
+    (("Bleu", "Blue"), [0x46, 0xAA, 0xFF], [0x46, 0xAA, 0xFF]),
+    (("Blanc", "White"), [0xF2, 0xF6, 0xFF], [0xF2, 0xF6, 0xFF]),
+    (("Jaune", "Yellow"), [0xFF, 0xD6, 0x28], [0xFF, 0xD6, 0x28]),
+    (("Vert", "Green"), [0x5C, 0xF0, 0x7A], [0x5C, 0xF0, 0x7A]),
 ];
 
 /// « proprietaire/projet » à partir d'un lien GitHub, quelle que soit sa forme.
@@ -64,8 +68,10 @@ pub struct Reglages {
     pub paliers: bool,
     pub intervalle: u8,
     pub objectif: u32,
-    /// Projet GitHub suivi, « proprietaire/projet » ; vide : aucun.
-    pub depot: String,
+    /// Projets GitHub suivis, « proprietaire/projet ».
+    pub depots: Vec<String>,
+    /// 0 français, 1 anglais.
+    pub langue: u8,
     pub modele: u8,
     pub couleur: u8,
     pub pages: [(bool, u8); 12],
@@ -104,7 +110,8 @@ impl Reglages {
             paliers: oui("paliers")?,
             intervalle: v("inter")?.parse().ok()?,
             objectif: v("objectif")?.parse().ok()?,
-            depot: v("depot")?.to_owned(),
+            depots: v("depot")?.split(',').filter(|d| !d.is_empty()).map(str::to_owned).collect(),
+            langue: v("langue")?.parse().ok()?,
             modele: v("modele")?.parse().ok().filter(|m| (*m as usize) < MODELES.len())?,
             couleur: v("couleur")?.parse().ok().filter(|c| (*c as usize) < COULEURS.len())?,
             pages,
@@ -125,10 +132,10 @@ impl Reglages {
 
     pub fn ecrire(&self) -> String {
         let mut s = format!(
-            "allume={} lum={} sens={} fete={} paliers={} inter={} objectif={} alerte={} seuil={} rythme={} trans={} passage={} reflets={} vagues={} poussieres={} claude={} travail={} modele={} couleur={} depot={}",
+            "allume={} lum={} sens={} fete={} paliers={} inter={} objectif={} alerte={} seuil={} rythme={} trans={} passage={} reflets={} vagues={} poussieres={} claude={} travail={} modele={} couleur={} langue={} depot={}",
             self.allume as u8, self.luminosite, self.retourne as u8, self.fete as u8, self.paliers as u8, self.intervalle, self.objectif, self.alerte as u8, self.seuil, self.rythme,
             self.transition, self.passage, self.reflets as u8, self.vagues as u8, self.poussieres as u8, self.claude as u8, self.travail,
-            self.modele, self.couleur, self.depot
+            self.modele, self.couleur, self.langue, self.depots.join(",")
         );
         for (i, (a, d)) in self.pages.iter().enumerate() {
             s += &format!(" p{i}={},{d}", *a as u8);
@@ -186,7 +193,7 @@ fn depuis_carte(o: &[u8]) -> String {
 mod tests {
     use super::*;
 
-    const LIGNE: &str = "allume=1 lum=96 sens=0 fete=1 paliers=1 inter=5 objectif=0 alerte=1 seuil=88 rythme=4 trans=0 passage=450 reflets=1 vagues=1 poussieres=1 claude=1 travail=1 modele=0 couleur=0 depot=exemple/mon-projet p0=1,14 p1=1,9 p2=1,10 p3=1,7 p4=1,7 p5=0,10 p6=1,10 p7=1,12 p8=1,8 p9=1,10 p10=1,12 p11=1,9 titre= texte=";
+    const LIGNE: &str = "allume=1 lum=96 sens=0 fete=1 paliers=1 inter=5 objectif=0 alerte=1 seuil=88 rythme=4 trans=0 passage=450 reflets=1 vagues=1 poussieres=1 claude=1 travail=1 modele=0 couleur=0 langue=0 depot=exemple/mon-projet,exemple/autre p0=1,14 p1=1,9 p2=1,10 p3=1,7 p4=1,7 p5=0,10 p6=1,10 p7=1,12 p8=1,8 p9=1,10 p10=1,12 p11=1,9 titre= texte=";
 
     #[test]
     fn liens() {
@@ -202,6 +209,8 @@ mod tests {
     fn aller_retour() {
         let mut r = Reglages::lire(LIGNE).unwrap();
         assert_eq!(r.ecrire(), LIGNE);
+        assert_eq!(r.depots.len(), 2);
+        assert!(Reglages::lire(&LIGNE.replace("exemple/mon-projet,exemple/autre", "")).unwrap().depots.is_empty());
         r.titre = "Été à Noël".into();
         r.texte = "ça marche = 100 %".into();
         let lu = Reglages::lire(&r.ecrire()).unwrap();

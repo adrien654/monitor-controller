@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// Version du dialogue comprise par cette appli (NUMERO dans protocole.h).
-const PROTOCOLE: u32 = 9;
+const PROTOCOLE: u32 = 10;
 const VITESSE: u32 = 460_800;
 /// Puces USB des cartes ESP32 : CP210x, CH340, FTDI, Espressif.
 const PUCES: [u16; 4] = [0x10C4, 0x1A86, 0x0403, 0x303A];
@@ -44,19 +44,24 @@ pub enum Connexion {
     Reliee(String),
 }
 
+/// Ce que la carte sait d'un projet GitHub.
+#[derive(Clone, Default, PartialEq, Debug)]
+pub struct Projet {
+    pub depot: String,
+    /// Dernière réponse de GitHub : 200 tout va bien, 404 projet introuvable, 0 pas encore lu.
+    pub code: i32,
+    pub total: u32,
+    pub etoiles: u32,
+}
+
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Etat {
     pub ecran: bool,
     pub wifi: Option<(String, i32)>,
-    pub github: bool,
-    pub total: u32,
     pub enregistre: bool,
     /// Version du programme de la carte.
     pub version: String,
-    pub etoiles: u32,
-    /// Dernière réponse de GitHub : 200 tout va bien, 404 projet introuvable, 0 pas encore lu.
-    pub code: i32,
-    pub depot: String,
+    pub projets: Vec<Projet>,
 }
 
 #[derive(Default)]
@@ -73,6 +78,8 @@ pub struct Vue {
     pub travail: [u8; 2],
     /// Icônes des assistants installés, pour la carte.
     pub logos: [Option<Vec<u8>>; 2],
+    /// Personnages choisis à la place de Bip, dix poses chacun.
+    pub persos: [Option<Vec<u8>>; 2],
     pub maj: Maj,
     /// Mise à jour de la carte : avancement en %, ou ce qui a coincé.
     pub maj_carte: Option<Result<u8, String>>,
@@ -140,51 +147,59 @@ fn lire_etat(s: &str) -> Option<Etat> {
     Some(Etat {
         ecran: v("ecran")? == "1",
         wifi: (v("wifi")? == "1").then_some((nom, v("force")?.parse().ok()?)),
-        github: v("github")? == "1",
-        total: v("total")?.parse().ok()?,
         enregistre: v("enregistre")? == "1",
         version: v("version")?.to_owned(),
-        etoiles: v("etoiles")?.parse().ok()?,
-        code: v("code")?.parse().ok()?,
-        depot: v("depot").unwrap_or("").to_owned(),
+        projets: v("projets").unwrap_or("").split(',').filter_map(lire_projet).collect(),
     })
 }
 
-/// Prévient quand le projet suivi gagne des étoiles, même si c'est arrivé pendant que l'appli était fermée.
-struct Etoiles {
-    depot: String,
-    nombre: u32,
+fn lire_projet(s: &str) -> Option<Projet> {
+    let mut m = s.split(':');
+    Some(Projet { depot: m.next().filter(|d| !d.is_empty())?.to_owned(), code: m.next()?.parse().ok()?, total: m.next()?.parse().ok()?, etoiles: m.next()?.parse().ok()? })
 }
+
+/// Prévient quand un projet suivi gagne des étoiles, même si c'est arrivé pendant que l'appli était fermée.
+struct Etoiles(Vec<(String, u32)>);
 
 impl Etoiles {
     fn fichier() -> Option<std::path::PathBuf> {
         Some(crate::visites::dossier()?.join("etoiles.txt"))
     }
 
+    /// Une ligne par projet : son nom, puis ses étoiles.
     fn lire() -> Self {
         let t = Self::fichier().and_then(|f| std::fs::read_to_string(f).ok()).unwrap_or_default();
-        let (depot, n) = t.trim().split_once(' ').unwrap_or(("", "0"));
-        Self { depot: depot.into(), nombre: n.parse().unwrap_or(0) }
+        Self(t.lines().filter_map(|l| l.trim().split_once(' ')).filter_map(|(d, n)| Some((d.to_owned(), n.parse().ok()?))).collect())
     }
 
-    /// Étoiles gagnées depuis la dernière fois.
-    fn gagnees(&mut self, e: &Etat) -> u32 {
-        if e.code != 200 || e.depot.is_empty() || (e.depot == self.depot && e.etoiles == self.nombre) {
-            return 0;
+    /// Projets qui ont gagné des étoiles depuis la dernière fois, et combien.
+    fn gagnees(&mut self, projets: &[Projet]) -> Vec<(Projet, u32)> {
+        let (mut gains, mut change) = (vec![], false);
+        for p in projets.iter().filter(|p| p.code == 200) {
+            match self.0.iter_mut().find(|e| e.0 == p.depot) {
+                Some(e) if e.1 == p.etoiles => continue,
+                Some(e) => {
+                    if p.etoiles > e.1 {
+                        gains.push((p.clone(), p.etoiles - e.1));
+                    }
+                    e.1 = p.etoiles;
+                }
+                None => self.0.push((p.depot.clone(), p.etoiles)),
+            }
+            change = true;
         }
-        let gain = if e.depot == self.depot { e.etoiles.saturating_sub(self.nombre) } else { 0 };
-        (self.depot, self.nombre) = (e.depot.clone(), e.etoiles);
-        if let Some(f) = Self::fichier().filter(|_| !cfg!(test)) {
-            let _ = std::fs::write(f, format!("{} {}", self.depot, self.nombre));
+        if let Some(f) = Self::fichier().filter(|_| change && !cfg!(test) && std::env::var_os("FANAL_SIMU").is_none()) {
+            let _ = std::fs::write(f, self.0.iter().map(|(d, n)| format!("{d} {n}\n")).collect::<String>());
         }
-        gain
+        gains
     }
 
     fn verifier(&mut self, e: &Etat) {
-        let n = self.gagnees(e);
-        if n > 0 && std::env::var_os("FANAL_SIMU").is_none() {
-            let titre = if n > 1 { format!("★ {n} nouvelles étoiles") } else { "★ Une nouvelle étoile".into() };
-            crate::notif::afficher(&titre, &format!("{} en a maintenant {}.", e.depot, e.etoiles));
+        for (p, n) in self.gagnees(&e.projets) {
+            if std::env::var_os("FANAL_SIMU").is_none() {
+                let titre = if n > 1 { tf!("★ {n} nouvelles étoiles", "★ {n} new stars") } else { t!("★ Une nouvelle étoile", "★ A new star").into() };
+                crate::notif::afficher(&titre, &tf!("{} en a maintenant {}.", "{} now has {}.", p.depot, p.etoiles));
+            }
         }
     }
 }
@@ -326,7 +341,7 @@ impl Liaison {
                 if n == nom {
                     return Ok(Some(Ok(reste)));
                 } else if n == format!("REFUS{nom}") {
-                    return Ok(Some(Err(reste)));
+                    return Ok(Some(Err(crate::langue::de_la_carte(&reste))));
                 }
             }
         }
@@ -339,7 +354,7 @@ impl Liaison {
         match self.accuse("MAJ", Duration::from_secs(5))? {
             Some(Ok(_)) => {}
             Some(Err(e)) => return Ok(Err(e)),
-            None => return Ok(Err("la carte ne répond pas".into())),
+            None => return Ok(Err(t!("la carte ne répond pas", "the board does not answer").into())),
         }
         for (i, bloc) in programme.chunks(510).enumerate() {
             let commande = format!("MAJD {} {}", i * 510, en_base64(bloc));
@@ -354,7 +369,7 @@ impl Liaison {
                 }
                 essais += 1;
                 if essais == 5 {
-                    return Ok(Err("la liaison USB est trop mauvaise".into()));
+                    return Ok(Err(t!("la liaison USB est trop mauvaise", "the USB link is too unreliable").into()));
                 }
             }
             avance((attendu.parse::<usize>().unwrap() * 100 / programme.len()) as u8);
@@ -362,7 +377,7 @@ impl Liaison {
         self.envoyer("MAJF")?;
         Ok(match self.accuse("MAJ", Duration::from_secs(8))? {
             Some(r) => r.map(|_| ()),
-            None => Err("la carte n'a pas confirmé la fin".into()),
+            None => Err(t!("la carte n'a pas confirmé la fin", "the board did not confirm the end").into()),
         })
     }
 
@@ -376,7 +391,7 @@ impl Liaison {
         match &r {
             Ok(Ok(())) => noter(Some(Ok(100))),
             Ok(Err(e)) => noter(Some(Err(e.clone()))),
-            Err(_) => noter(Some(Err("la carte a été débranchée".into()))),
+            Err(_) => noter(Some(Err(t!("la carte a été débranchée", "the board was unplugged").into()))),
         }
         r.map(|_| ())
     }
@@ -424,9 +439,19 @@ impl Liaison {
         let mut reprendre = true;
         let mut etoiles = Etoiles::lire();
         // Icônes des assistants : la carte les garde, elle n'écrit que si elles changent.
-        let logos = vue.lock().unwrap().logos.clone();
+        let (logos, persos) = {
+            let v = vue.lock().unwrap();
+            (v.logos.clone(), v.persos.clone())
+        };
         for (q, l) in logos.iter().enumerate() {
             self.envoyer(&l.as_ref().map_or(format!("LOGO {q} OUBLIER"), |l| format!("LOGO {q} {}", en_base64(l))))?;
+        }
+        for (q, p) in persos.iter().enumerate() {
+            let Some(p) = p else { self.envoyer(&format!("PERSO {q} OUBLIER"))?; continue };
+            for (i, pose) in p.chunks(crate::image::POSE).enumerate() {
+                self.envoyer(&format!("PERSO {q} {i} {}", en_base64(pose)))?;
+                std::thread::sleep(Duration::from_millis(20));
+            }
         }
         self.envoyer("LIRE")?;
         loop {
@@ -446,14 +471,19 @@ impl Liaison {
                     }
                     "REGLAGES" => {
                         envoye = None;
-                        if let (true, Some(r)) = (reprendre, Reglages::lire(&reste)) {
+                        if let (true, Some(mut r)) = (reprendre, Reglages::lire(&reste)) {
                             reprendre = false;
+                            let langue = crate::langue::en() as u8;   // l'écran suit la langue de l'appli
+                            if r.langue != langue {
+                                r.langue = langue;
+                                voulu = Some(r.clone());
+                            }
                             let n = v.reglages.as_ref().map_or(0, |x| x.0) + 1;
                             v.reglages = Some((n, r));
                         }
                     }
                     "OK" if reste == "wifi" => v.wifi = Some(Ok(())),
-                    "REFUS" => v.wifi = Some(Err(reste)),
+                    "REFUS" => v.wifi = Some(Err(crate::langue::de_la_carte(&reste))),
                     _ => {}
                 }
                 drop(v);
@@ -631,14 +661,14 @@ mod tests {
 
     #[test]
     fn etoiles() {
-        let mut e = Etoiles { depot: "a/b".into(), nombre: 10 };
-        let etat = |depot: &str, etoiles, code| Etat { depot: depot.into(), etoiles, code, ..Default::default() };
-        assert_eq!(e.gagnees(&etat("a/b", 0, 0)), 0); // pas encore lu : rien à conclure
-        assert_eq!(e.gagnees(&etat("a/b", 12, 200)), 2);
-        assert_eq!(e.gagnees(&etat("a/b", 12, 200)), 0);
-        assert_eq!(e.gagnees(&etat("a/b", 11, 200)), 0); // une étoile retirée
-        assert_eq!(e.gagnees(&etat("c/d", 500, 200)), 0); // autre projet : pas une fête
-        assert_eq!(e.gagnees(&etat("c/d", 501, 200)), 1);
+        let mut e = Etoiles(vec![("a/b".into(), 10)]);
+        let p = |depot: &str, etoiles, code| Projet { depot: depot.into(), etoiles, code, total: 0 };
+        let mut gains = |l: &[Projet]| e.gagnees(l).into_iter().map(|(p, n)| (p.depot, n)).collect::<Vec<_>>();
+        assert!(gains(&[p("a/b", 0, 0)]).is_empty()); // pas encore lu : rien à conclure
+        assert_eq!(gains(&[p("a/b", 12, 200)]), [("a/b".into(), 2)]);
+        assert!(gains(&[p("a/b", 12, 200)]).is_empty());
+        assert!(gains(&[p("a/b", 11, 200), p("c/d", 500, 200)]).is_empty()); // une étoile retirée, et un nouveau projet
+        assert_eq!(gains(&[p("a/b", 12, 200), p("c/d", 503, 200)]), [("a/b".into(), 1), ("c/d".into(), 3)]);
     }
 
     /// Dialogue complet avec le vrai code de la carte. FANAL_SIMU : chemin de la simulation.
@@ -647,7 +677,7 @@ mod tests {
         if std::env::var_os("FANAL_SIMU").is_none() {
             return;
         }
-        let vue = Arc::new(Mutex::new(Vue { fenetre: true, ..Default::default() }));
+        let vue = Arc::new(Mutex::new(Vue { fenetre: true, persos: [Some(vec![0xFF; 3080]), None], ..Default::default() }));
         let tx = demarrer(vue.clone(), || {});
         let attendre = |quoi: &str, f: &dyn Fn(&Vue) -> bool| {
             let debut = Instant::now();
@@ -656,7 +686,19 @@ mod tests {
                 std::thread::sleep(Duration::from_millis(10));
             }
         };
-        attendre("réglages", &|v| v.reglages.is_some() && v.etat.total == 1874);
+        attendre("réglages", &|v| v.reglages.is_some() && v.etat.projets.len() == 2 && v.etat.projets[0].total == 1874);
+        // La langue de l'appli l'emporte sur celle de la carte, et son personnage remplace Bip : ici, un rectangle plein.
+        assert_eq!(vue.lock().unwrap().reglages.as_ref().unwrap().1.langue, 0);
+        tx.send(Demande::Ia(0, 3)).unwrap();
+        attendre("personnage", &|v| v.image.as_ref().is_some_and(|i| (24..60).all(|y| (6..52).all(|x| i[y / 8 * 128 + x] >> (y % 8) & 1 == 1))));
+        // Un troisième projet, introuvable ; puis on n'en garde qu'un, qui a toujours ses chiffres.
+        let mut r = vue.lock().unwrap().reglages.clone().unwrap().1;
+        r.depots.push("exemple/absent".into());
+        tx.send(Demande::Regler(r.clone())).unwrap();
+        attendre("projet introuvable", &|v| v.etat.projets.len() == 3 && v.etat.projets[2].code == 404);
+        r.depots = vec!["exemple/petit-outil".into()];
+        tx.send(Demande::Regler(r)).unwrap();
+        attendre("projet restant", &|v| v.etat.projets.len() == 1 && v.etat.projets[0].total == 96 && v.etat.projets[0].etoiles == 27);
         // Mise à jour de la carte, puis image et icône de l'utilisateur.
         assert_eq!(vue.lock().unwrap().etat.version, maj::version_carte());
         tx.send(Demande::Image(Some(vec![0x55; 2048]))).unwrap();
@@ -694,6 +736,8 @@ mod tests {
     fn vraie_carte() {
         let vue = Arc::new(Mutex::new(Vue { fenetre: true, ..Default::default() }));
         vue.lock().unwrap().logos = crate::ia::PROGRAMMES.map(|(n, id)| crate::image::programme_installe(n, id).and_then(|i| crate::image::icone(&i)));
+        let dossier = std::env::var_os("FANAL_PERSONNAGES").map(std::path::PathBuf::from).unwrap_or_default();
+        vue.lock().unwrap().persos = ["claude.png", "codex.png"].map(|n| crate::image::personnage(&dossier.join(n)));
         let tx = demarrer(vue.clone(), || {});
         let attendre = |quoi: &str, s: u64, f: &dyn Fn(&Vue) -> bool| {
             let debut = Instant::now();
@@ -703,20 +747,33 @@ mod tests {
             }
             println!("{quoi} : {:.1} s", debut.elapsed().as_secs_f32());
         };
-        attendre("liaison", 15, &|v| v.reglages.is_some());
+        attendre("liaison", 15, &|v| v.reglages.is_some() || matches!(v.connexion, Connexion::Ancienne(_)));
+        println!("{:?}", vue.lock().unwrap().connexion);
         tx.send(Demande::MajCarte).unwrap();
         attendre("mise à jour", 200, &|v| match &v.maj_carte {
             Some(Err(e)) => panic!("{e}"),
             m => *m == Some(Ok(100)),
         });
-        attendre("retour", 30, &|v| v.reglages.as_ref().is_some_and(|x| x.0 >= 2) && v.image.is_some());
-        attendre("GitHub", 60, &|v| v.etat.code == 200);
+        attendre("retour", 30, &|v| matches!(v.connexion, Connexion::Reliee(_)) && v.reglages.is_some() && v.image.is_some() && v.maj_carte.is_none());
+        let avant = vue.lock().unwrap().reglages.clone().unwrap().1;
+        println!("projets : {:?}", avant.depots);
+        attendre("GitHub", 60, &|v| v.etat.projets.iter().all(|p| p.code == 200));
+        // FANAL_ESSAI : un projet de plus, le temps de l'essai.
+        if let Ok(d) = std::env::var("FANAL_ESSAI") {
+            let mut r = avant.clone();
+            r.depots.push(d);
+            tx.send(Demande::Regler(r.clone())).unwrap();
+            attendre("deuxième projet", 40, &|v| v.etat.projets.len() == r.depots.len() && v.etat.projets.iter().all(|p| p.code == 200));
+            println!("{:?}", vue.lock().unwrap().etat.projets);
+            tx.send(Demande::Regler(avant.clone())).unwrap();
+            attendre("liste d'origine", 5, &|v| v.etat.projets.len() == avant.depots.len() && v.etat.projets.iter().all(|p| p.code == 200) && v.etat.enregistre);
+        }
         if let Some(i) = std::env::var_os("FANAL_IMAGE").and_then(|f| ::image::open(f).ok()) {
             tx.send(Demande::Image(Some(crate::image::convertir(&i, &Default::default())))).unwrap();
             tx.send(Demande::Montrer(10)).unwrap();
             std::thread::sleep(Duration::from_secs(6));
         }
         let v = vue.lock().unwrap();
-        println!("version {}, {} téléchargements, {} étoiles", v.etat.version, v.etat.total, v.etat.etoiles);
+        println!("version {}, {:?}", v.etat.version, v.etat.projets);
     }
 }

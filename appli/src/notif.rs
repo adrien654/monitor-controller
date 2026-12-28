@@ -18,7 +18,7 @@ pub fn afficher(titre: &str, texte: &str) {
             dwInfoFlags: NIIF_USER,
             ..Default::default()
         };
-        copier(&mut n.szTip, "Écran OLED");
+        copier(&mut n.szTip, "Monitor Controller");
         copier(&mut n.szInfoTitle, &titre);
         copier(&mut n.szInfo, &texte);
         if Shell_NotifyIconW(NIM_ADD, &n).as_bool() {

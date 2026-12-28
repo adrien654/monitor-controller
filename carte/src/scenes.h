@@ -9,6 +9,8 @@
 #include "bip.h"
 #include "github.h"
 
+static bool anglais = false;                       // langue des textes, voir Reglages::langue
+#define T(fr, en) (anglais ? (en) : (fr))
 #define TELECHARGEMENT "t\x7f" "l\x7f" "chargement"
 
 static float borne(float v) { return v < 0 ? 0 : v > 1 ? 1 : v; }
@@ -107,10 +109,24 @@ class Scenes {
   void poserImage(const uint8_t *i) { photo = i; }
   // Mise à jour de la carte en cours, en %. -1 : aucune.
   int avancement = -1;
-  // Un autre projet est suivi : les anciens chiffres ne valent plus rien.
-  void oublier() { connu = false; bilan = Bilan(); gagnes = atteint = etoilesGagnees = depart = 0; }
-  uint32_t etoiles() const { return bilan.etoiles; }
-  void essayerEtoile() { etoilesGagnees = 1; }
+  // Projets GitHub suivis, dans l'ordre des réglages.
+  struct Projet {
+    bool connu, essai;
+    Bilan bilan;
+    uint32_t avant, gagnes, atteint, etoiles;      // à fêter
+  };
+  uint32_t total(int i) const { return projets[i].bilan.total; }
+  uint32_t etoiles(int i) const { return projets[i].bilan.etoiles; }
+  // La liste des projets a changé : chacun garde ses chiffres, un nouveau n'en a pas encore.
+  void ranger(const char (&avant)[Reglages::MAX_DEPOTS][101]) {
+    static Projet neufs[Reglages::MAX_DEPOTS];
+    memset(neufs, 0, sizeof neufs);
+    for (int i = 0; i < r.nbDepots(); i++)
+      for (int j = 0; j < Reglages::MAX_DEPOTS; j++) if (!strcmp(r.depots[i], avant[j])) neufs[i] = projets[j];
+    memcpy(projets, neufs, sizeof projets);
+    courant = tour = depart = 0;
+  }
+  void essayerEtoile() { projets[courant].etoiles = 1; }
   void visiter(const Visites &v) { visites = v; }
   // Assistants de programmation : 0 Claude, 1 Codex.
   static const int NB_IA = 2;
@@ -126,32 +142,41 @@ class Scenes {
     travail = travaux[0] + travaux[1];
     travailRecu = true;
   }
+  // Personnage à la place de Bip : POSES images de 56 x 44 points, 8 par octet. Nul : Bip.
+  // Poses : 0 au repos, 1 yeux fermés, 2 et 3 joie, 4 et 5 au travail, 6 et 7 salut, 8 et 9 marche.
+  static const int POSES = 10, TAILLE_POSE = 308;
+  void poserPerso(int q, const uint8_t *p) { if (q >= 0 && q < NB_IA) persos[q] = p; }
   // Icône du programme installé sur le PC, envoyée par l'appli : 40 x 40 points, 8 par octet. Nul : aucune.
   void poserLogo(int q, const uint8_t *l) { if (q >= 0 && q < NB_IA) logos[q] = l; }
-  void essayerFete() { if (!gagnes) { depart = bilan.total ? bilan.total - 1 : 0; gagnes = 1; essai = true; } }
+  void essayerFete() {
+    Projet &p = projets[courant];
+    if (!p.gagnes) { p.avant = p.bilan.total ? p.bilan.total - 1 : 0; p.gagnes = 1; p.essai = true; }
+  }
 
   void demarrer(uint32_t t) { page = INTRO; debut = t; }
 
   // Bilan relu au démarrage : affiché tout de suite, sans fête.
-  void initial(const Bilan &b) { connu = true; bilan = b; depart = b.total; }
+  void initial(int i, const Bilan &b) { projets[i].connu = true; projets[i].bilan = b; if (!i) depart = b.total; }
 
-  void nouveauBilan(const Bilan &b) {
-    const uint32_t avant = bilan.total;
-    if (connu && r.fete && b.etoiles > bilan.etoiles) etoilesGagnees += b.etoiles - bilan.etoiles;
-    bilan = b;
-    if (!connu) { connu = true; depart = 0; if (page == PRINCIPALE) relancer = true; return; }
+  void nouveauBilan(int i, const Bilan &b) {
+    Projet &p = projets[i];
+    const uint32_t avant = p.bilan.total;
+    if (p.connu && r.fete && b.etoiles > p.bilan.etoiles) p.etoiles += b.etoiles - p.bilan.etoiles;
+    p.bilan = b;
+    if (!p.connu) { p.connu = true; if (page == PRINCIPALE && i == courant) { depart = 0; relancer = true; } return; }
     if (b.total > avant) {
-      if (essai) { gagnes = 0; essai = false; }
-      if (!gagnes) depart = avant;
-      if (r.fete) gagnes += b.total - avant;
-      uint32_t p = palierAvant(b.total);
-      if (r.objectif > avant && r.objectif <= b.total) p = r.objectif;
-      if (r.paliers && p > avant) atteint = p;
+      if (p.essai) { p.gagnes = 0; p.essai = false; }
+      if (!p.gagnes) p.avant = avant;
+      if (r.fete) p.gagnes += b.total - avant;
+      uint32_t cap = palierAvant(b.total);
+      if (r.objectif > avant && r.objectif <= b.total) cap = r.objectif;
+      if (r.paliers && cap > avant) p.atteint = cap;
     }
   }
 
   void dessiner(uint32_t t) {
     memset(image, 0, sizeof image);
+    anglais = r.langue;
     // L'image glisse d'un pixel chaque minute pour user moins les mêmes points ; jamais en hauteur,
     // sinon les titres déborderaient dans l'autre couleur.
     static const int8_t PAS[4] = {0, 1, 2, 1};
@@ -170,6 +195,7 @@ class Scenes {
     if (demande && page != INTRO) {
       const Page p = PAGES[demande - 1];
       demande = 0; depart = 0;
+      if (deProjet(p) && p == page && r.nbDepots() > 1) courant = (courant + 1) % r.nbDepots();   // redemandée : le projet suivant
       aller(p, t); force = true; age = 0;
       if (!duree()) { aller(PROJET, t); force = true; }
     }
@@ -185,15 +211,21 @@ class Scenes {
     if (t - travailDate > 30000) travail = travaux[0] = travaux[1] = 0;
     // En continu : il prend l'écran dès qu'il s'y met, sauf pendant une page demandée ou une alerte.
     if (r.travail == 2 && travail && page < FETE && page != INTRO && !force) { aller(PERSO_TRAVAIL, t); age = 0; }
-    if (etoilesGagnees && page != FETE && page != PALIER && page != ETOILE_GAGNEE && (page != INTRO || age >= duree())) {
-      etoilesMontrees = etoilesGagnees; etoilesGagnees = 0;
-      aller(ETOILE_GAGNEE, t); age = 0;
-    }
+    const auto libre = [&] { return page != FETE && page != PALIER && page != ETOILE_GAGNEE && (page != INTRO || age >= duree()); };
+    for (int i = 0; i < Reglages::MAX_DEPOTS && libre(); i++)
+      if (projets[i].etoiles) {
+        courant = i;
+        etoilesMontrees = projets[i].etoiles; projets[i].etoiles = 0;
+        aller(ETOILE_GAGNEE, t); age = 0;
+      }
     // Une bonne nouvelle passe devant le reste, mais après l'intro.
-    if (gagnes && page != FETE && page != PALIER && page != ETOILE_GAGNEE && (page != INTRO || age >= duree())) { aller(FETE, t); age = 0; }
+    bool nouvelle = false;
+    for (int i = 0; i < Reglages::MAX_DEPOTS && libre(); i++)
+      if (projets[i].gagnes) { courant = i; depart = projets[i].avant; aller(FETE, t); age = 0; nouvelle = true; }
+    if (nouvelle) {}
     else if (age >= duree()) {
-      if (page == FETE) { gagnes = 0; essai = false; aller(atteint ? PALIER : PRINCIPALE, t); }
-      else if (page == PALIER) { atteint = 0; aller(PRINCIPALE, t); }
+      if (page == FETE) { projet().gagnes = 0; projet().essai = false; aller(projet().atteint ? PALIER : PRINCIPALE, t); }
+      else if (page == PALIER) { projet().atteint = 0; aller(PRINCIPALE, t); }
       else {
         depart = 0;
         suivante(t);
@@ -252,18 +284,22 @@ class Scenes {
   int maxCpu = -1, maxGpu = -1;                    // depuis l'allumage
   bool recues = false, mesuresOk = false;
   uint32_t mesuresDate = 0, alerteDate = 0;
-  Bilan bilan = {};
+  Projet projets[Reglages::MAX_DEPOTS] = {};
+  int courant = 0, tour = 0;                       // projet à l'écran, et le prochain à y passer
+  Projet &projet() { return projets[courant]; }
+  const Projet &projet() const { return projets[courant]; }
+  static bool deProjet(Page p) { return p == PRINCIPALE || p == ETOILES || p == PROJET || p == OBJECTIF || p == VERSION || p == HISTORIQUE; }
   Visites visites = {};
   const uint8_t *photo = nullptr;
-  uint32_t etoilesGagnees = 0, etoilesMontrees = 0;
+  uint32_t etoilesMontrees = 0;
   Page page = INTRO;
-  uint32_t debut = 0, depart = 0, gagnes = 0, atteint = 0;
+  uint32_t debut = 0, depart = 0;
   int etape = 0, perf = 0, series = 0, autre = 0;
   int demande = 0, persoDemande = 0, quiDemande = 0, qui = 0, travail = 0, travaux[NB_IA] = {};
-  const uint8_t *logos[NB_IA] = {};
+  const uint8_t *logos[NB_IA] = {}, *persos[NB_IA] = {};
   bool travailRecu = false;
   uint32_t travailDate = 0;
-  bool connu = false, relancer = false, force = false, essai = false;
+  bool relancer = false, force = false;
 
   void aller(Page p, uint32_t t) { page = p; debut = t; force = false; }
 
@@ -285,9 +321,12 @@ class Scenes {
       perf = 0;
       if (mesuresOk && (!r.rythme || ++series < r.rythme)) continue;
       series = 0;
-      for (int i = 0; i < NB_AUTRES; i++) {
+      for (int i = 0; i < NB_AUTRES * Reglages::MAX_DEPOTS; i++) {
+        const int n = r.nbDepots();
+        const bool suivi = deProjet(AUTRES[autre]) && n;   // chaque projet a son tour, page par page
+        if (suivi) courant = tour < n ? tour : 0;
         aller(AUTRES[autre], t);
-        autre = (autre + 1) % NB_AUTRES;
+        if (!suivi || ++tour >= n) { tour = 0; autre = (autre + 1) % NB_AUTRES; }
         if (duree()) return;
       }
     }
@@ -297,15 +336,15 @@ class Scenes {
     switch (page) {
       case INTRO: case FETE: return 4500;
       case PALIER: case ETOILE_GAGNEE: return 6000;
-      case PRINCIPALE: if (!r.depot[0]) return 0; break;
-      case ETOILES: if (!r.depot[0] || !connu) return 0; break;
+      case PRINCIPALE: if (!r.nbDepots()) return 0; break;
+      case ETOILES: if (!r.nbDepots() || !projet().connu) return 0; break;
       case IMAGE: if (!photo) return 0; break;
       case PROJET: if (force) return 9000; break;
       case PERSO_FINI: case PERSO_ATTEND: return 7000;
       case PERSO_TRAVAIL: return force ? 9000 : !travail || !r.travail ? 0 : r.travail == 2 ? 2000000000 : 10000;
-      case VERSION: if (!bilan.nb) return 0; break;
-      case HISTORIQUE: if (bilan.nb < 2) return 0; break;
-      case OBJECTIF: if (!connu) return 0; break;
+      case VERSION: if (!projet().bilan.nb) return 0; break;
+      case HISTORIQUE: if (projet().bilan.nb < 2) return 0; break;
+      case OBJECTIF: if (!projet().connu) return 0; break;
       case MESSAGE: if (!r.texte[0]) return 0; break;
       case VISITES: if (!visites.connu) return 0; break;
       case TEMPERATURES: case CHARGE: if (!mesuresOk) return 0; break;
@@ -370,13 +409,14 @@ class Scenes {
 
   // Bip arrive et salue.
   void pageIntro(uint32_t t) const {
-    static const char MOT[] = "Bonjour !";
-    char tape[sizeof MOT] = "";
+    const char *mot = T("Bonjour !", "Hello!");
+    char tape[12] = "";
+    const int total = strlen(mot);
     int n = t < 1300 ? 0 : (int)((t - 1300) / 90);
-    if (n > 9) n = 9;
-    memcpy(tape, MOT, n);
-    const int x = texte(63 - largeurTexte(MOT, 2) / 2, 0, tape, 2);
-    if (n > 0 && n < 9) rectangle(x, 0, 6, 14, true);
+    if (n > total) n = total;
+    memcpy(tape, mot, n);
+    const int x = texte(63 - largeurTexte(mot, 2) / 2, 0, tape, 2);
+    if (n > 0 && n < total) rectangle(x, 0, 6, 14, true);
     sol();
     const bool arrive = t < 1200;
     bip(arrive ? -40 + (int)(86 * ralentir(t / 1200.0f)) : 46, 18, arrive ? 0 : 2, 0, !arrive && t / 220 % 2 ? 2 : 0, arrive ? t : 0);
@@ -384,10 +424,17 @@ class Scenes {
 
   // Nom du projet sans son propriétaire, raccourci à la place disponible.
   void nomProjet(char *s, size_t taille, int large) const {
-    const char *b = strchr(r.depot, '/');
-    snprintf(s, taille, "%s", b ? b + 1 : r.depot);
+    const char *d = r.depots[courant], *b = strchr(d, '/');
+    snprintf(s, taille, "%s", b ? b + 1 : d);
     size_t n = strlen(s);
     while (n > 3 && largeurTexte(s) > large) { s[--n] = 0; s[n - 1] = '.'; s[n - 2] = '.'; }
+  }
+
+  // Plusieurs projets : le nom de celui-ci d'abord, puis le titre de la page.
+  void titreProjet(uint32_t t, const char *s) const {
+    char nom[40];
+    if (r.nbDepots() > 1 && t < 2600) { nomProjet(nom, sizeof nom, 120); s = nom; }
+    titre(s);
   }
 
   void pagePrincipale(uint32_t t) {
@@ -403,7 +450,7 @@ class Scenes {
     if (cycle > 720 && cycle < 1000) rectangle(7, 13 + (cycle - 720) / 90, 4, 2, true);
     logo(LOGO_GITHUB, 2, 21);
     // Les lettres du titre ondulent l'une après l'autre.
-    const char *m = bilan.total == 1 ? TELECHARGEMENT : TELECHARGEMENT "s";
+    const char *m = projet().bilan.total == 1 ? T(TELECHARGEMENT, "download") : T(TELECHARGEMENT "s", "downloads");
     int x = 23;
     for (int i = 0; m[i]; i++) {
       float v = ((float)(t % 5000) - 2200 - i * 60) / 320;
@@ -411,9 +458,9 @@ class Scenes {
       x = texte(x, 5 - (r.vagues && v > 0 && v < 1 ? (int)lroundf(3 * sinf(v * 3.14159f)) : 0), c);
     }
     if (horsLigne && t / 800 % 2) texte(122, 5, "!");
-    if (connu) {
+    if (projet().connu) {
       float p = ralentir(((float)t - 300) / 1800);
-      rouleaux(84, 21, depart + ((float)bilan.total - depart) * p, bilan.total);
+      rouleaux(84, 21, depart + ((float)projet().bilan.total - depart) * p, projet().bilan.total);
       if (t > 3000) reflet(42, 21, 84, 28, t - 3000, 3600);
     } else {
       for (int i = 0; i < 3; i++) rectangle(71 + i * 10, 34 - (t / 250 % 4 == (uint32_t)i ? 4 : 0), 5, 5, true);
@@ -426,7 +473,7 @@ class Scenes {
   // Le logo de GitHub sous les étoiles, avec le nom du projet.
   void pageProjet(uint32_t t) const {
     char nom[40];
-    if (r.depot[0]) nomProjet(nom, sizeof nom, 120); else strcpy(nom, "Bonjour !");
+    if (r.nbDepots()) nomProjet(nom, sizeof nom, 120); else strcpy(nom, T("Bonjour !", "Hello!"));
     titre(nom);
     for (int i = 0; i < 26; i++) {                 // les étoiles scintillent de chaque côté
       const int x = (i % 2 ? 90 : 2) + i * 17 % 36, y = 19 + i * 23 % 40;
@@ -437,10 +484,10 @@ class Scenes {
   }
 
   void pageEtoiles(uint32_t t) const {
-    titre("\x7ftoiles");
+    titre(T("\x7ftoiles", "stars"));
     for (int c = 0; c < 2; c++) etoilePleine(c ? 117 : 9, 8, 6.5f, (c ? -0.0016f : 0.0016f) * t);
     logo(LOGO_GITHUB, 2, 21);
-    rouleaux(85, 22, bilan.etoiles * ralentir(((float)t - 300) / 1500), bilan.etoiles);
+    rouleaux(85, 22, projet().bilan.etoiles * ralentir(((float)t - 300) / 1500), projet().bilan.etoiles);
     if (t > 2600) reflet(48, 22, 78, 28, t - 2600, 3400);
     char nom[40];
     nomProjet(nom, sizeof nom, 76);
@@ -453,8 +500,8 @@ class Scenes {
       const int y = (int)((t / (14 + i % 5) + i * 31) % 84) - 10, x = 50 + (i * 43 + 7) % 76;
       if (t > 900) etoilePleine(x, y, 2.5f + i % 3, t * 0.002f + i);
     }
-    if (t > 900) rectangle(47, 27, 20, 26, false);
-    etoilePleine(57, -14 + 54 * rebond(t / 900.0f), 9 + sinf(t * 0.006f), t < 900 ? t * 0.008f : 0.2f * sinf(t * 0.004f));
+    if (t > 900) rectangle(47, 24, 20, 26, false);
+    etoilePleine(57, -14 + 51 * rebond(t / 900.0f), 9 + sinf(t * 0.006f), t < 900 ? t * 0.008f : 0.2f * sinf(t * 0.004f));
     char s[16];
     snprintf(s, sizeof s, "+%u", (unsigned)etoilesMontrees);
     if (t > 900) {
@@ -462,8 +509,15 @@ class Scenes {
       rectangle(97 - l / 2 - 3, 38 - 4 * taille, l + 6, 7 * taille + 6, false);
       texteCentre(97, 41 - 4 * taille, s, taille);
     }
+    if (r.nbDepots()) {
+      char nom[40];
+      nomProjet(nom, sizeof nom, 76);
+      const int l = largeurTexte(nom);
+      rectangle(86 - l / 2 - 2, 54, l + 4, 10, false);
+      texteCentre(86, 56, nom);
+    }
     rectangle(4, 0, 120, 16, false);
-    titre(etoilesMontrees > 1 ? "\x7ftoiles !" : "\x7ftoile !");
+    titre(etoilesMontrees > 1 ? T("\x7ftoiles !", "stars!") : T("\x7ftoile !", "star!"));
     if (t > 900 && t < 1500 && t / 150 % 2 == 0) eclair();
     logo(LOGO_GITHUB, 2, 21);
   }
@@ -471,7 +525,7 @@ class Scenes {
   static void eclair() { for (uint8_t &o : image) o = ~o; }
 
   void pageMaj(uint32_t t) const {
-    titre("Mise \x80 jour");
+    titre(T("Mise \x80 jour", "Updating"));
     char s[8];
     snprintf(s, sizeof s, "%d%%", avancement);
     texteCentre(64, 20, s, 3);
@@ -481,14 +535,14 @@ class Scenes {
 
   void pageVersion(uint32_t t) {
     char s[32];
-    titre("Derni\x81re version");
+    titreProjet(t, T("Derni\x81re version", "Latest release"));
     int y = (int)lroundf(-16 + 34 * rebond(t / 700.0f));
     coupeHaut = 16;                                // le numéro sort de sous le titre
-    texteCentre(64, y, bilan.versions[0].nom, 2);
+    texteCentre(64, y, projet().bilan.versions[0].nom, 2);
     coupeHaut = 0;
     if (t > 2000) reflet(30, y, 68, 14, t - 2000, 2500);
-    const uint32_t n = bilan.versions[0].nombre;
-    snprintf(s, sizeof s, "%u " TELECHARGEMENT "%s", (unsigned)(n * ralentir(t / 1500.0f) + 0.5f), n > 1 ? "s" : "");
+    const uint32_t n = projet().bilan.versions[0].nombre;
+    snprintf(s, sizeof s, "%u %s%s", (unsigned)(n * ralentir(t / 1500.0f) + 0.5f), T(TELECHARGEMENT, "download"), n > 1 ? "s" : "");
     texteCentre(64, 36, s);
     // Sol de petits cubes parcouru par une vague.
     for (int rang = 0; rang < 2; rang++)
@@ -500,15 +554,15 @@ class Scenes {
 
   // Une pile de blocs par version, la plus récente à droite ; chacune est présentée à son tour.
   void pageHistorique(uint32_t t) {
-    const int n = bilan.nb, pas = 128 / n, l = pas > 18 ? 16 : pas - 2;
+    const int n = projet().bilan.nb, pas = 128 / n, l = pas > 18 ? 16 : pas - 2;
     uint32_t max = 1;
-    for (int i = 0; i < n; i++) if (bilan.versions[i].nombre > max) max = bilan.versions[i].nombre;
+    for (int i = 0; i < n; i++) if (projet().bilan.versions[i].nombre > max) max = projet().bilan.versions[i].nombre;
     const uint32_t temps = duree() > 2700 ? (duree() - 2200) / n : 500;   // chacune a la même part du temps
     int choisi = t < 1700 ? -1 : (int)((t - 1700) / temps);
     if (choisi >= n) choisi = n - 1;
     rectangle(0, 62, 128, 1, true);
     for (int i = 0; i < n; i++) {
-      const Bilan::Version &v = bilan.versions[n - 1 - i];
+      const Bilan::Version &v = projet().bilan.versions[n - 1 - i];
       int blocs = (int)((v.nombre * 11 + max - 1) / max), x = (128 - n * pas) / 2 + i * pas + (pas - l) / 2;
       for (int b = 0; b < blocs; b++) {
         float p = ((float)t - i * 90 - b * 60) / 400;
@@ -523,15 +577,15 @@ class Scenes {
         titre(s);
       }
     }
-    if (choisi < 0) titre("Par version");
+    if (choisi < 0) titreProjet(t, T("Par version", "By release"));
   }
 
   void pageObjectif(uint32_t t) {
-    const uint32_t but = r.objectif > bilan.total ? r.objectif : palier(bilan.total);
+    const uint32_t but = r.objectif > projet().bilan.total ? r.objectif : palier(projet().bilan.total);
     char s[32];
-    snprintf(s, sizeof s, "Objectif %u", (unsigned)but);
-    titre(s);
-    float p = ralentir(((float)t - 400) / 2200), part = (float)bilan.total / but * p;
+    snprintf(s, sizeof s, T("Objectif %u", "Goal %u"), (unsigned)but);
+    titreProjet(t, s);
+    float p = ralentir(((float)t - 400) / 2200), part = (float)projet().bilan.total / but * p;
     // Barre faite de blocs, avec un cube qui rebondit sur le dernier.
     rectangle(4, 40, 120, 1, true); rectangle(4, 50, 120, 1, true);
     rectangle(3, 41, 1, 9, true); rectangle(124, 41, 1, 9, true);
@@ -541,10 +595,10 @@ class Scenes {
     int saut = (int)(9 * fabsf(sinf(t * 0.0045f)));
     int cx = 6 + plein; if (cx < 12) cx = 12; if (cx > 116) cx = 116;
     cube(cx, 24 - saut + 2, 6, 7);
-    snprintf(s, sizeof s, "%u / %u", (unsigned)(bilan.total * p + 0.5f), (unsigned)but);
+    snprintf(s, sizeof s, "%u / %u", (unsigned)(projet().bilan.total * p + 0.5f), (unsigned)but);
     if (t < 4000) texteCentre(64, 55, s);
     else {
-      snprintf(s, sizeof s, "Encore %u !", (unsigned)(but - bilan.total));
+      snprintf(s, sizeof s, T("Encore %u !", "%u to go!"), (unsigned)(but - projet().bilan.total));
       texteCentre(64, 55, s);
     }
   }
@@ -576,7 +630,7 @@ class Scenes {
   static void separation() { for (int y = 18; y < 62; y += 4) rectangle(63, y, 1, 2, true); }
 
   void pageCharge(uint32_t t) const {
-    titre("Charge");
+    titre(T("Charge", "Load"));
     // Petit graphique animé de part et d'autre du titre.
     for (int i = 0; i < 4; i++) {
       const int h = 3 + (int)(4.5f + 4.5f * sinf(t * 0.004f + i * 1.7f));
@@ -599,7 +653,7 @@ class Scenes {
 
   void pageTemperatures(uint32_t t) const {
     const bool alerte = r.alerte && chaud();
-    if (!alerte || t / 400 % 2 == 0) titre(alerte ? "Trop chaud !" : "Temp\x7fratures");
+    if (!alerte || t / 400 % 2 == 0) titre(alerte ? T("Trop chaud !", "Too hot!") : T("Temp\x7fratures", "Temperatures"));
     if (!alerte)                                   // deux thermomètres qui montent
       for (int x : {8, 116}) {
         rectangle(x, 1, 3, 9, true); rectangle(x - 1, 9, 5, 5, true);
@@ -607,21 +661,21 @@ class Scenes {
       }
     separation();
     if (moitie(31, "CPU", mesures.cpu, true, t, r.alerte && mesures.cpu >= r.seuil)) jauge(31, (mesures.cpu - 20) / 80.0f, t);
-    else texteCentre(31, 50, "non lue");
+    else texteCentre(31, 50, T("non lue", "n/a"));
     if (moitie(95, "GPU", mesures.gpu, true, t, r.alerte && mesures.gpu >= r.seuil)) jauge(95, (mesures.gpu - 20) / 80.0f, t);
     // Sous chaque température : le maximum depuis l'allumage ; pour le GPU, en alternance avec ses watts et son ventilateur.
     char s[24];
     if (mesures.cpu >= 0) { snprintf(s, sizeof s, "max %d", maxCpu); texteCentre(31, 56, s); }
     const int tour = t / 2200 % 3;
     s[0] = 0;
-    if (tour == 1 && mesures.ventilo >= 0) snprintf(s, sizeof s, "vent. %d%%", mesures.ventilo);
+    if (tour == 1 && mesures.ventilo >= 0) snprintf(s, sizeof s, T("vent. %d%%", "fan %d%%"), mesures.ventilo);
     else if (tour == 2 && maxGpu >= 0) snprintf(s, sizeof s, "max %d", maxGpu);
     else if (mesures.watts >= 0) snprintf(s, sizeof s, "%d W", mesures.watts);
     texteCentre(95, 56, s);
   }
 
   void pageMemoire(uint32_t t) const {
-    titre("M\x7fmoire");
+    titre(T("M\x7fmoire", "Memory"));
     // Deux barrettes dont les puces s'allument tour à tour.
     for (int x : {3, 107}) {
       rectangle(x, 4, 17, 7, true);
@@ -637,14 +691,14 @@ class Scenes {
       if (!moitie(cx, k ? "VRAM" : "RAM", ok ? (int)(part * 100 + 0.5f) : -1, false, t)) continue;
       jauge(cx, part, t);
       char s[48];
-      snprintf(s, sizeof s, "%d,%d/%d Go", utilise[k] / 10, utilise[k] % 10, (total[k] + 5) / 10);
+      snprintf(s, sizeof s, T("%d,%d/%d Go", "%d.%d/%d GB"), utilise[k] / 10, utilise[k] % 10, (total[k] + 5) / 10);
       texteCentre(cx, 56, s);
     }
   }
 
   // Le total, les visites du jour et le dernier mois en barres.
   void pageVisites(uint32_t t) const {
-    titre("Visites");
+    titre(T("Visites", "Visits"));
     for (int x : {4, 107}) {                       // deux yeux qui clignent
       static const uint8_t DEMI[9] = {2, 4, 6, 7, 8, 7, 6, 4, 2};
       const bool ferme = t % 2600 > 2420;
@@ -663,7 +717,7 @@ class Scenes {
     char s[16];
     snprintf(s, sizeof s, "+%d", (int)(jour * ralentir(t / 1200.0f) + 0.5f));
     texteCentre(106, 20, s, largeurTexte(s, 2) <= 42 ? 2 : 1);
-    texteCentre(106, 37, "ce jour");
+    texteCentre(106, 37, T("ce jour", "today"));
     int max = 1;
     for (int n : visites.jours) if (n > max) max = n;
     for (int i = 0; i < Visites::JOURS; i++) {
@@ -685,9 +739,19 @@ class Scenes {
     for (int j = 0; j < 40; j++) for (int i = 0; i < 40; i++) if (l[j * 5 + i / 8] >> (i & 7) & 1) point(x + i, y + j, true);
   }
 
+  // Bip, ou le personnage reçu de l'appli. Mêmes paramètres que bip(), plus : il travaille.
+  void acteur(int q, int x, int y, int yeux, int regard, int bras, uint32_t roule, uint32_t t, bool travaille = false) const {
+    if (!persos[q]) { bip(x, y, yeux, regard, bras, roule); return; }
+    const int pas = t / 160 % 2;
+    const int pose = roule ? 8 + pas : travaille ? 4 + (int)(t / 700 % 2) : yeux == 2 ? (bras == 3 ? 2 : bras ? 6 + pas : 3) : bras ? 6 + pas : yeux == 1 ? 1 : 0;
+    const uint8_t *p = persos[q] + pose * TAILLE_POSE;
+    x -= 10;                                       // 56 points de large au lieu de 36
+    for (int j = 0; j < 44; j++) for (int i = 0; i < 56; i++) if (p[j * 7 + i / 8] >> (i & 7) & 1) point(x + i, y + j, true);
+  }
+
   void pagePersoFini(uint32_t t) const {
     const uint8_t *l = logos[qui];
-    const int pose = l ? 16 : 46;                  // l'icône prend place à côté de lui
+    const int pose = l ? persos[qui] ? 18 : 16 : 46;                  // l'icône prend place à côté de lui
     int x = pose, y = 18, yeux = t % 1900 > 1780, bras = 0;
     if (t < 1300) x = -40 + (int)((pose + 40) * ralentir(t / 1300.0f));
     else if (t < 3700) {                           // il bondit de joie
@@ -703,22 +767,22 @@ class Scenes {
       logo(l, 74, 20 - (int)lroundf(58 * (1 - rebond((t - 700) / 600.0f)) - saut));
     }
     if (t < 1300) titre(nomIa(qui));
-    else if (t > 1900 || t / 150 % 2) titre("C'est fini !");
-    if (y < 18) rectangle(x - 1, y - 2, 38, 18 - y + 2, false);
-    bip(x, y, yeux, 0, bras, t < 1300 || t > 5400 ? t : 0);
+    else if (t > 1900 || t / 150 % 2) titre(T("C'est fini !", "All done!"));
+    if (y < 18) rectangle(persos[qui] ? x - 9 : x - 1, y - 2, persos[qui] ? 54 : 38, 18 - y + 2, false);
+    acteur(qui, x, y, yeux, 0, bras, t < 1300 || t > 5400 ? t : 0, t);
   }
 
   void pagePersoAttend(uint32_t t) const {
     const bool arrive = t < 1000;
     const uint8_t *icone = logos[qui];
-    const int pose = icone ? 6 : 16;
+    const int pose = persos[qui] ? icone ? 11 : 16 : icone ? 6 : 16;
     const int x = arrive ? -40 + (int)((pose + 40) * ralentir(t / 1000.0f)) : pose;
     const int regard = arrive ? 0 : t / 900 % 3 == 0 ? 2 : t / 900 % 3 == 1 ? 0 : -2;
     sol();
-    bip(x, 18, t % 2300 > 2170, regard, !arrive && t / 260 % 6 == 1 ? 2 : 0, arrive ? t : 0);
+    acteur(qui, x, 18, t % 2300 > 2170, regard, !arrive && t / 260 % 6 == 1 ? 2 : 0, arrive ? t : 0, t);
     char s[24];
-    snprintf(s, sizeof s, "%s attend", nomIa(qui));
-    titre(arrive || t / 1500 % 2 ? s : "A toi !");
+    snprintf(s, sizeof s, T("%s attend", "%s is waiting"), nomIa(qui));
+    titre(arrive || t / 1500 % 2 ? s : T("A toi !", "Your turn!"));
     if (t < 1200) return;
     const float p = ralentir((t - 1200) / 350.0f);
     const int l = (int)((icone ? 50 : 42) * p), h = (int)((icone ? 44 : 28) * p), bx = icone ? 98 : 96;
@@ -746,20 +810,22 @@ class Scenes {
     // Les deux travaillent : chacun son tour, 5 s.
     const int q = force ? qui : travaux[0] && travaux[1] ? t / 5000 % 2 : travaux[1] ? 1 : 0;
     char s[40];
-    if (travaux[q] > 1) snprintf(s, sizeof s, "%d %s travaillent", travaux[q], nomIa(q));
-    else snprintf(s, sizeof s, "%s travaille", nomIa(q));
+    if (travaux[q] > 1) snprintf(s, sizeof s, T("%d %s travaillent", "%d %s at work"), travaux[q], nomIa(q));
+    else snprintf(s, sizeof s, T("%s travaille", "%s is working"), nomIa(q));
     texteCentre(63, 5, s);
     const bool arrive = t < 900, pause = t % 9000 > 6800;
     sol();
-    bip(arrive ? -40 + (int)(42 * ralentir(t / 900.0f)) : 2, 18 - (!pause && !arrive && t / 180 % 4 == 0), pause ? 2 : t % 2700 > 2580, 2,
-        !arrive && !pause && t / 180 % 2 ? 2 : 0, arrive ? t : 0);
+    const bool sien = persos[q];
+    const int place = sien ? 10 : 2;
+    acteur(q, arrive ? -46 + (int)((46 + place) * ralentir(t / 900.0f)) : place, 18 - (!sien && !pause && !arrive && t / 180 % 4 == 0), pause ? 2 : t % 2700 > 2580, 2,
+           !arrive && !pause && t / 180 % 2 ? 2 : 0, arrive ? t : 0, t, !pause);
     if (logos[q]) {
-      logo(logos[q], 50, 20);
-      reflet(48, 20, 42, 40, t, 2600);
+      logo(logos[q], sien ? 58 : 50, 20);
+      reflet(sien ? 56 : 48, 20, 42, 40, t, 2600);
     } else {
       const float a = (t - (pause ? t % 9000 - 6800 : 0)) * 0.0021f;
-      engrenage(62, 47, 10, 8, a);
-      engrenage(78, 31, 6.5f, 6, -a * 8 / 6 + 0.25f);
+      engrenage(sien ? 70 : 62, 47, 10, 8, a);
+      engrenage(sien ? 86 : 78, 31, 6.5f, 6, -a * 8 / 6 + 0.25f);
     }
     if (!mesuresOk) return;
     const int valeurs[2] = {mesures.usageCpu, mesures.usageGpu};
@@ -807,14 +873,23 @@ class Scenes {
   void pageFete(uint32_t t) {
     eclats(t % 1500, 64, 38, (int)(t / 1500) * 3, 1);
     char s[16];
-    snprintf(s, sizeof s, "+%u", (unsigned)gagnes);
+    snprintf(s, sizeof s, "+%u", (unsigned)projet().gagnes);
     const bool place = largeurTexte(s, 4) <= 76;    // le logo tient à côté du nombre
     const int taille = place ? 4 : largeurTexte(s, 3) < 120 ? 3 : 2, l = largeurTexte(s, taille), cx = place ? 86 : 64;
-    int y = 41 - taille * 7 / 2 - (int)(6 * fabsf(sinf(t * 0.006f)) * (1 - borne(t / 2500.0f)));
+    int y = 38 - taille * 7 / 2 - (int)(6 * fabsf(sinf(t * 0.006f)) * (1 - borne(t / 2500.0f)));
     rectangle(cx - l / 2 - 3, y - 2, l + 6, 7 * taille + 4, false);
     texteCentre(cx, y, s, taille);
+    if (place) {
+      if (r.nbDepots()) {
+        char nom[40];
+        nomProjet(nom, sizeof nom, 76);
+        const int l = largeurTexte(nom);
+        rectangle(86 - l / 2 - 2, 54, l + 4, 10, false);
+        texteCentre(86, 56, nom);
+      }
+    }
     rectangle(4, 0, 120, 16, false);
-    titre(gagnes > 1 ? TELECHARGEMENT "s !" : TELECHARGEMENT " !");
+    titre(projet().gagnes > 1 ? T(TELECHARGEMENT "s !", "downloads!") : T(TELECHARGEMENT " !", "download!"));
     if (t < 600 && t / 150 % 2 == 0) eclair();
     if (place) logo(LOGO_GITHUB, 2, 21);
   }
@@ -824,15 +899,15 @@ class Scenes {
     static const int8_t LIEU[6][2] = {{24,30},{100,26},{64,38},{16,44},{110,42},{60,24}};
     for (int i = 0; i < 6; i++) if (t > i * 750u) eclats(t - i * 750, LIEU[i][0], LIEU[i][1], i, 0.6f);
     char s[16];
-    snprintf(s, sizeof s, "%u", (unsigned)atteint);
+    snprintf(s, sizeof s, "%u", (unsigned)projet().atteint);
     int taille = largeurTexte(s, 5) < 122 ? 5 : largeurTexte(s, 3) < 122 ? 3 : 2, l = largeurTexte(s, taille);
     int y = 36 - taille * 7 / 2;
     rectangle(64 - l / 2 - 3, y - 1, l + 6, 7 * taille + 2, false);
     texteCentre(64, y, s, taille);
     if (t > 800) reflet(64 - l / 2, y, l, 7 * taille, t - 800, 1800);
     rectangle(20, 0, 88, 16, false);
-    titre("Palier franchi !");
+    titre(T("Palier franchi !", "Milestone!"));
     rectangle(16, 55, 96, 9, false);
-    texteCentre(64, 56, TELECHARGEMENT "s");
+    texteCentre(64, 56, T(TELECHARGEMENT "s", "downloads"));
   }
 };

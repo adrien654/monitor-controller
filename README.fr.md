@@ -1,15 +1,16 @@
-<h1 align="center">Fanal</h1>
-<p align="center">Les performances de votre PC, votre projet GitHub et quelques animations sur un petit écran OLED.</p>
+<h1 align="center">Monitor Controller</h1>
+<p align="center">Les performances de votre PC, vos projets GitHub et quelques animations sur un petit écran OLED.</p>
 <p align="center"><a href="README.md">English</a></p>
 
-![Quelques pages de Fanal](docs/pages.png)
+![Quelques pages](docs/pages.png)
 
-## Ce que Fanal affiche
+## Ce que l'écran affiche
 
 - **Votre PC, chaque seconde :** charge, températures et mémoire du processeur et de la carte graphique.
-- **Un projet GitHub, au choix :** collez son lien. Fanal suit ses téléchargements, ses étoiles et ses versions.
+- **Jusqu'à cinq projets GitHub :** collez leurs liens. Leurs téléchargements, étoiles et versions passent à tour de rôle.
 - **Une nouvelle étoile ?** Elle tombe du ciel sur l'écran, avec une notification Windows.
 - **Bip, le petit robot,** prévient quand Claude Code ou Codex a fini, attend votre accord, ou travaille.
+- **En français ou en anglais :** l'appli et l'écran, au choix dans **Paramètres**.
 - **Et aussi :** les visites d'un site derrière Cloudflare, une image à vous, un message.
 
 ![L'appli](docs/appli.png)
@@ -48,7 +49,9 @@ Windows peut afficher un avertissement au premier lancement, car l'appli n'est p
 
 **Température du processeur :** Windows ne la donne pas. Lancez [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) avec son serveur web (port 8085), ou Core Temp. Le GPU est lu directement sur les cartes NVIDIA.
 
-**Assistants :** l'onglet **Assistants** fournit le réglage à ajouter à Claude Code ou à Codex. Si ces programmes sont installés, leur icône est lue sur votre PC ; aucune n'est livrée avec Fanal.
+**Assistants :** l'onglet **Assistants** fournit le réglage à ajouter à Claude Code ou à Codex. Si ces programmes sont installés, leur icône est lue sur votre PC ; aucune n'est livrée avec l'appli.
+
+**Votre propre personnage à la place de Bip :** posez `claude.png` ou `codex.png` dans un dossier `personnages`, à côté de `Fanal.exe`. C'est une image de 560 × 44 points, clair sur fond sombre, avec dix poses de 56 × 44 côte à côte : repos, yeux fermés, joie (2), travail (2), salut (2), marche (2). N'utilisez que des dessins dont vous avez le droit de vous servir.
 
 ## Vie privée et sécurité
 
@@ -71,4 +74,4 @@ Sans carte : `outils/simulation.cpp` se compile sur PC. `FANAL_SIMU=chemin/simul
 ## Licence
 
 [GPL-3.0](LICENSE). Composants tiers : [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-GitHub, Cloudflare, Claude et Codex appartiennent à leurs propriétaires ; Fanal n'est lié à aucun d'eux.
+GitHub, Cloudflare, Claude et Codex appartiennent à leurs propriétaires ; ce projet n'est lié à aucun d'eux.

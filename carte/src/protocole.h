@@ -8,7 +8,7 @@
 
 class Protocole {
  public:
-  static const int NUMERO = 9;
+  static const int NUMERO = 10;
 
   Protocole(Reglages &r, Scenes &s) : reglages(r), scenes(s) {}
   virtual ~Protocole() {}
@@ -121,6 +121,15 @@ class Protocole {
       else if (!strcmp(d + 1, "OUBLIER")) { logo40(q, nullptr); repondre("OK logo"); }
       else if (octets(d + 1, l, sizeof l) != 200) repondre("REFUSLOGO icone incorrecte");
       else { logo40(q, l); repondre("OK logo"); }
+    }
+    else if (!strcmp(c, "PERSO")) {                  // assistant, puis OUBLIER, ou une pose et son image ; la dernière le fait entrer en scène
+      static uint8_t recus[Scenes::NB_IA][Scenes::POSES * Scenes::TAILLE_POSE];
+      char *d = strchr(args, ' '), *o = d ? strchr(d + 1, ' ') : nullptr;
+      const int q = atoi(args), i = d ? atoi(d + 1) : -1;
+      if (!d || q < 0 || q >= Scenes::NB_IA) repondre("REFUSPERSO demande incorrecte");
+      else if (!strcmp(d + 1, "OUBLIER")) { scenes.poserPerso(q, nullptr); repondre("OK perso"); }
+      else if (!o || i < 0 || i >= Scenes::POSES || octets(o + 1, recus[q] + i * Scenes::TAILLE_POSE, Scenes::TAILLE_POSE) != Scenes::TAILLE_POSE) repondre("REFUSPERSO image incorrecte");
+      else { if (i == Scenes::POSES - 1) scenes.poserPerso(q, recus[q]); repondre("OK perso"); }
     }
     else if (!strcmp(c, "ETOILE")) { scenes.essayerEtoile(); repondre("OK etoile"); }
     else if (!strcmp(c, "PHOTO")) photo(args);                       // 16 morceaux de 128 octets, puis FIN ; ou OUBLIER

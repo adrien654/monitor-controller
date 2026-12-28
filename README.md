@@ -1,20 +1,19 @@
-<h1 align="center">Fanal</h1>
-<p align="center">Your PC's vitals, your GitHub project and a few animations on a small OLED screen.</p>
+<h1 align="center">Monitor Controller</h1>
+<p align="center">Your PC's vitals, your GitHub projects and a few animations on a small OLED screen.</p>
 <p align="center"><a href="README.fr.md">Français</a></p>
 
-![Some of Fanal's pages](docs/pages.png)
-
-> The app and the screen are in French for now.
+![Some of the pages](docs/pages.en.png)
 
 ## What it shows
 
 - **Your PC, every second:** CPU and GPU load, temperatures and memory.
-- **Any public GitHub project:** paste its link. Fanal follows its downloads, stars and releases.
+- **Up to five GitHub projects:** paste their links. Their downloads, stars and releases take turns on the screen.
 - **A new star?** It falls from the sky on the screen, with a Windows notification.
 - **Bip, the little robot,** tells you when Claude Code or Codex is done, needs your approval, or is working.
+- **In English or French:** both the app and the screen, your choice in **Settings**.
 - **Also:** visits of a site behind Cloudflare, a picture of your own, a message.
 
-![The app](docs/appli.png)
+![The app](docs/appli.en.png)
 
 ## Hardware
 
@@ -37,15 +36,17 @@ Wiring: GND to GND, VCC to 3V3, SCL to GPIO 22, SDA to GPIO 21.
 1. Install [Python](https://www.python.org/downloads/), then run `pip install esptool`.
 2. Download `Fanal-installation.zip` and `Fanal.exe` from the [latest release](../../releases/latest).
 3. Unzip, plug the board in over USB and run `installer.bat`.
-4. Run `Fanal.exe`. Under **Paramètres**, choose the Wi-Fi (2.4 GHz). Under **GitHub**, paste a link.
+4. Run `Fanal.exe`. Under **Settings**, choose the Wi-Fi (2.4 GHz). Under **GitHub**, paste a link.
 
-From then on, everything updates from **Paramètres**: the app, then the screen.
+From then on, everything updates from **Settings**: the app, then the screen.
 
 Windows may show a warning the first time, because the app is not signed.
 
 **CPU temperature:** Windows does not expose it. Run [LibreHardwareMonitor](https://github.com/LibreHardwareMonitor/LibreHardwareMonitor) with its web server (port 8085), or Core Temp. NVIDIA GPUs are read directly.
 
-**Assistants:** the **Assistants** tab gives you the hook settings to add to Claude Code or Codex. If those programs are installed, their icon is read from your own PC; none is shipped with Fanal.
+**Assistants:** the **Assistants** tab gives you the hook settings to add to Claude Code or Codex. If those programs are installed, their icon is read from your own PC; none is shipped with the app.
+
+**Your own character instead of Bip:** put `claude.png` or `codex.png` in a `personnages` folder next to `Fanal.exe`. It is a 560 × 44 picture, light on dark, with ten 56 × 44 poses side by side: idle, eyes closed, joy (2), working (2), waving (2), walking (2). Only use drawings you are allowed to use.
 
 ## Privacy and security
 
@@ -68,4 +69,4 @@ No board? `outils/simulation.cpp` builds on a PC. `FANAL_SIMU=path/simulation.ex
 ## Licence
 
 [GPL-3.0](LICENSE). Third-party components: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
-GitHub, Cloudflare, Claude and Codex belong to their owners; Fanal is not affiliated with any of them.
+GitHub, Cloudflare, Claude and Codex belong to their owners; this project is not affiliated with any of them.
