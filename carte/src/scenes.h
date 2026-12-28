@@ -53,16 +53,13 @@ static void titre(const char *s) {
 
 // Prochain cap : 10, 25, 50, 100, 250, 500, 1000...
 static uint32_t palier(uint32_t n) {
-  for (uint32_t p = 10; p < 1000000000; p *= 10) {
-    if (n < p) return p;
-    if (n < p * 5 / 2) return p * 5 / 2;
-    if (n < p * 5) return p * 5;
-  }
-  return n + 1;
+  for (uint64_t p = 10; p <= 1000000000; p *= 10)
+    for (uint64_t cap : {p, p * 5 / 2, p * 5}) if (n < cap && cap <= UINT32_MAX) return cap;
+  return UINT32_MAX;
 }
 static uint32_t palierAvant(uint32_t n) {
   uint32_t avant = 0;
-  for (uint32_t p = 10; p <= n && p != avant; p = palier(p)) avant = p;
+  for (uint32_t p = 10; p <= n && p != UINT32_MAX; p = palier(p)) avant = p;
   return avant;
 }
 

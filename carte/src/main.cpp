@@ -136,7 +136,7 @@ typedef char Depots[Reglages::MAX_DEPOTS][101];
 struct Lecture { char depot[101]; int code; Bilan bilan; };         // une réponse de GitHub, ou son refus
 struct Garde { char depot[101]; Bilan bilan; };                    // ce que la carte retient d'un projet
 Garde connus[Reglages::MAX_DEPOTS] = {};
-int codes[Reglages::MAX_DEPOTS] = {};              // 404 : ce projet n'existe pas, ou il est privé ; 0 : pas encore lu
+int codes[Reglages::MAX_DEPOTS] = {};              // 404 : ce projet n'existe pas, ou il est privé ; 301 : il a changé de nom ; 0 : pas encore lu
 volatile bool enLigne = false;
 Depots depotsSuivis = {};                          // partagés avec la tâche du réseau, sous verrou
 portMUX_TYPE verrou = portMUX_INITIALIZER_UNLOCKED;
@@ -273,11 +273,11 @@ void tacheReseau(void *) {
     l.bilan = compteur.bilan;
     Serial.printf("GitHub : %d, total %u, etoiles %u, %u ms, memoire libre %u\n", l.code, l.bilan.total, l.bilan.etoiles, (unsigned)(millis() - depart), ESP.getFreeHeap());
     v.quand = millis();
-    v.attente = l.code == 200 ? 0 : l.code == 404 ? 30 * MINUTE : MINUTE;
+    v.attente = l.code == 200 ? 0 : l.code == 404 || l.code == 301 ? 30 * MINUTE : MINUTE;
     if (l.code < 0 && l.code != -100) tlsLeger = !tlsLeger;   // -100 : connexion bonne, réponse incomplète
     if (l.code == 403 || l.code == 429) refus = millis() | 1;
-    if (l.code == 200 || l.code == 404 || refus) dernierSucces = millis();
-    enLigne = l.code == 200 || l.code == 404;
+    if (l.code == 200 || l.code == 404 || l.code == 301 || refus) dernierSucces = millis();
+    enLigne = l.code == 200 || l.code == 404 || l.code == 301;
     xQueueSend(resultats, &l, pdMS_TO_TICKS(5000));
     // Réseau présent mais rien ne passe depuis une heure : on repart de zéro.
     if (millis() - dernierSucces > 60 * MINUTE) ESP.restart();

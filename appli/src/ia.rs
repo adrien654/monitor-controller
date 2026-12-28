@@ -88,7 +88,7 @@ pub fn reglage(q: usize) -> String {
         let hook = if q == 0 {
             serde_json::json!({"type": "command", "command": exe.replace('\\', "/"), "args": ["--ia", qui, quoi], "timeout": 5, "async": true})
         } else {
-            let c = format!("& \"{exe}\" --ia {qui} {quoi}");
+            let c = format!("& '{}' --ia {qui} {quoi}", exe.replace('\'', "''"));   // entre apostrophes, PowerShell n'interprète rien
             serde_json::json!({"type": "command", "command": c, "commandWindows": c, "timeout": 5})
         };
         groupe.insert("hooks".into(), serde_json::json!([hook]));

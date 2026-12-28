@@ -188,7 +188,7 @@ impl Etoiles {
             }
             change = true;
         }
-        if let Some(f) = Self::fichier().filter(|_| change && !cfg!(test) && std::env::var_os("FANAL_SIMU").is_none()) {
+        if let Some(f) = Self::fichier().filter(|_| change && !cfg!(test) && crate::essai("FANAL_SIMU").is_none()) {
             let _ = std::fs::write(f, self.0.iter().map(|(d, n)| format!("{d} {n}\n")).collect::<String>());
         }
         gains
@@ -196,7 +196,7 @@ impl Etoiles {
 
     fn verifier(&mut self, e: &Etat) {
         for (p, n) in self.gagnees(&e.projets) {
-            if std::env::var_os("FANAL_SIMU").is_none() {
+            if crate::essai("FANAL_SIMU").is_none() {
                 let titre = if n > 1 { tf!("★ {n} nouvelles étoiles", "★ {n} new stars") } else { t!("★ Une nouvelle étoile", "★ A new star").into() };
                 crate::notif::afficher(&titre, &tf!("{} en a maintenant {}.", "{} now has {}.", p.depot, p.etoiles));
             }
@@ -558,7 +558,7 @@ impl Liaison {
 }
 
 fn ports() -> Vec<String> {
-    if let Ok(p) = std::env::var("FANAL_SIMU") {
+    if let Some(p) = crate::essai("FANAL_SIMU").and_then(|p| p.into_string().ok()) {
         return vec![format!("simu:{p}")];
     }
     let mut v: Vec<String> = serialport::available_ports()
@@ -763,7 +763,7 @@ mod tests {
             let mut r = avant.clone();
             r.depots.push(d);
             tx.send(Demande::Regler(r.clone())).unwrap();
-            attendre("deuxième projet", 40, &|v| v.etat.projets.len() == r.depots.len() && v.etat.projets.iter().all(|p| p.code == 200));
+            attendre("deuxième projet", 40, &|v| v.etat.projets.len() == r.depots.len() && v.etat.projets.iter().all(|p| p.code != 0));   // 301 pour un projet renommé
             println!("{:?}", vue.lock().unwrap().etat.projets);
             tx.send(Demande::Regler(avant.clone())).unwrap();
             attendre("liste d'origine", 5, &|v| v.etat.projets.len() == avant.depots.len() && v.etat.projets.iter().all(|p| p.code == 200) && v.etat.enregistre);

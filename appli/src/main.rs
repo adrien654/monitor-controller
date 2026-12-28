@@ -31,6 +31,12 @@ pub static QUITTER: AtomicBool = AtomicBool::new(false);
 /// Fenêtre ouverte, pour la ramener devant, la redessiner ou la fermer.
 pub static FENETRE: Mutex<Option<eframe::egui::Context>> = Mutex::new(None);
 
+/// Réglage d'essai donné par une variable d'environnement. La version publiée n'en lit aucune : personne ne peut
+/// s'en servir pour lui faire lancer un autre programme.
+pub fn essai(nom: &str) -> Option<std::ffi::OsString> {
+    if cfg!(any(test, debug_assertions)) { std::env::var_os(nom) } else { None }
+}
+
 fn redessiner() {
     if let Some(ctx) = &*FENETRE.lock().unwrap() {
         ctx.request_repaint();
@@ -49,7 +55,7 @@ pub fn ramener() -> bool {
 
 fn main() {
     // Un seul exemplaire : relancer l'appli ouvre la fenêtre de celui qui tourne. Les essais restent à part.
-    let essai = std::env::var_os("FANAL_SIMU").is_some();
+    let essai = essai("FANAL_SIMU").is_some();
     langue::charger();
     // Appelé par un assistant (Claude Code, Codex) : prévient l'appli si elle tourne, puis s'arrête.
     let args: Vec<String> = std::env::args().collect();
@@ -88,7 +94,7 @@ fn main() {
     // Icônes de Claude et de Codex, si ces programmes sont installés sur ce PC. Aucune n'est livrée avec l'appli.
     vue.lock().unwrap().logos = ia::PROGRAMMES.map(|(n, id)| image::programme_installe(n, id).and_then(|i| image::icone(&i)));
     // Vos propres personnages, dans le dossier « personnages » à côté de l'appli.
-    let dossier = std::env::var_os("FANAL_PERSONNAGES").map(Into::into).or_else(|| Some(std::env::current_exe().ok()?.with_file_name("personnages"))).unwrap_or_default();
+    let dossier = crate::essai("FANAL_PERSONNAGES").map(Into::into).or_else(|| Some(std::env::current_exe().ok()?.with_file_name("personnages"))).unwrap_or_default();
     vue.lock().unwrap().persos = ["claude.png", "codex.png"].map(|n| image::personnage(&dossier.join(n)));
     let v = vue.clone();
     std::thread::spawn(move || {

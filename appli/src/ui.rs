@@ -11,17 +11,21 @@ use std::sync::{atomic::Ordering::SeqCst, mpsc::Sender, Arc, Mutex};
 use windows::core::{w, HSTRING, PCWSTR};
 use windows::Win32::System::Registry::*;
 
-const FOND: Color32 = Color32::from_rgb(0x12, 0x18, 0x2B);
-const CARTE: Color32 = Color32::from_rgb(0x1C, 0x25, 0x3F);
-const RELIEF: Color32 = Color32::from_rgb(0x2B, 0x37, 0x59);
-const TEXTE: Color32 = Color32::from_rgb(0xEC, 0xEE, 0xF2);
-const DOUX: Color32 = Color32::from_rgb(0x9D, 0xAA, 0xC7);
-const AMBRE: Color32 = Color32::from_rgb(0xFF, 0xD2, 0x3F);
-const AMBRE_SOMBRE: Color32 = Color32::from_rgb(0x5C, 0x49, 0x12);
-const ORANGE: Color32 = Color32::from_rgb(0xFF, 0xB3, 0x6B);
-const MENU: Color32 = Color32::from_rgb(0x0E, 0x13, 0x23);
+// Gris neutres et un seul accent. Que des couleurs pleines : aucune transparence.
+const FOND: Color32 = Color32::from_rgb(0x1B, 0x1C, 0x1E);
+const MENU: Color32 = Color32::from_rgb(0x14, 0x15, 0x17);
+const CARTE: Color32 = Color32::from_rgb(0x26, 0x28, 0x2B);
+const RELIEF: Color32 = Color32::from_rgb(0x38, 0x3B, 0x3F);
+const SURVOL: Color32 = Color32::from_rgb(0x48, 0x4C, 0x51);
+const TEXTE: Color32 = Color32::from_rgb(0xF1, 0xF1, 0xEF);
+const DOUX: Color32 = Color32::from_rgb(0xB4, 0xB6, 0xB9);
+const ACCENT: Color32 = Color32::from_rgb(0x23, 0x82, 0x4A);
+const ACCENT_CLAIR: Color32 = Color32::from_rgb(0x2B, 0x97, 0x58);
+const INACTIF: Color32 = Color32::from_rgb(0x2E, 0x30, 0x33);
+const TEXTE_INACTIF: Color32 = Color32::from_rgb(0x85, 0x88, 0x8C);
+const VERT: Color32 = Color32::from_rgb(0x4C, 0xC4, 0x7D);
+const ORANGE: Color32 = Color32::from_rgb(0xF0, 0xA0, 0x4B);
 const DALLE: Color32 = Color32::from_rgb(0x07, 0x08, 0x0B);
-const VERT: Color32 = Color32::from_rgb(0x7E, 0xE0, 0x9A);
 
 #[derive(PartialEq, Clone, Copy)]
 enum Onglet {
@@ -56,6 +60,8 @@ struct Interface {
     confirmer: bool,
     demarrage: bool,
     essai_transition: bool,
+    /// Vrai pendant le dessin des paramètres à risque.
+    risque: bool,
     #[cfg(debug_assertions)]
     images: u32,
 }
@@ -68,9 +74,9 @@ pub fn icone() -> IconData {
 pub fn ouvrir(vue: Arc<Mutex<Vue>>, tx: Sender<Demande>, tx_visites: Sender<Ordre>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
-            .with_inner_size([980.0, 700.0])
+            .with_inner_size([980.0, if crate::essai("FANAL_GRAND").is_some() { 1900.0 } else { 700.0 }])
             .with_min_inner_size([900.0, 560.0])
-            .with_active(std::env::var_os("FANAL_SIMU").is_none())
+            .with_active(crate::essai("FANAL_SIMU").is_none())
             .with_icon(icone()),
         ..Default::default()
     };
@@ -102,6 +108,7 @@ pub fn ouvrir(vue: Arc<Mutex<Vue>>, tx: Sender<Demande>, tx_visites: Sender<Ordr
                 confirmer: false,
                 demarrage: demarrage_actif(),
                 essai_transition: false,
+                risque: false,
                 #[cfg(debug_assertions)]
                 images: 0,
             }))
@@ -138,25 +145,29 @@ fn habiller(ctx: &Context) {
         s.spacing.interact_size.y = 28.0;
         s.spacing.icon_width = 18.0;
         s.spacing.icon_width_inner = 11.0;
+        s.spacing.scroll = style::ScrollStyle::solid();
+        s.animation_time = 0.0;
         let v = &mut s.visuals;
         v.panel_fill = FOND;
-        v.window_fill = FOND;
-        v.extreme_bg_color = Color32::from_rgb(0x0D, 0x12, 0x21);
+        v.window_fill = CARTE;
+        v.window_shadow = Shadow::NONE;
+        v.popup_shadow = Shadow::NONE;
+        v.window_stroke = Stroke::NONE;
+        v.extreme_bg_color = MENU;
         v.override_text_color = Some(TEXTE);
-        v.selection.bg_fill = AMBRE_SOMBRE;
-        v.selection.stroke = Stroke::new(1.0_f32, AMBRE);
-        v.slider_trailing_fill = true;
-        for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        v.weak_text_color = Some(DOUX);
+        v.hyperlink_color = VERT;
+        v.selection.bg_fill = ACCENT;
+        v.selection.stroke = Stroke::new(1.0_f32, TEXTE);
+        v.disabled_alpha = 1.0;
+        for (w, fond) in [(&mut v.widgets.inactive, RELIEF), (&mut v.widgets.hovered, SURVOL), (&mut v.widgets.active, ACCENT), (&mut v.widgets.open, SURVOL), (&mut v.widgets.noninteractive, CARTE)] {
             w.corner_radius = CornerRadius::same(8);
-            w.weak_bg_fill = RELIEF;
-            w.bg_fill = RELIEF;
+            w.weak_bg_fill = fond;
+            w.bg_fill = fond;
+            w.bg_stroke = Stroke::NONE;
             w.expansion = 0.0;
         }
-        v.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, Color32::from_rgb(0x3A, 0x48, 0x70));
-        v.widgets.hovered.weak_bg_fill = Color32::from_rgb(0x36, 0x44, 0x6C);
-        v.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, DOUX);
-        v.widgets.active.bg_stroke = Stroke::new(1.5_f32, AMBRE);
-        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, RELIEF);
+        v.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, RELIEF);   // lignes de séparation
     });
 }
 
@@ -184,14 +195,78 @@ fn bloc(ui: &mut Ui, titre: &str, contenu: impl FnOnce(&mut Ui)) {
     ui.add_space(6.0);
 }
 
-/// Réglages dont on se sert rarement : repliés.
-fn plus(ui: &mut Ui, titre: &str, contenu: impl FnOnce(&mut Ui)) {
-    CollapsingHeader::new(RichText::new(titre).color(DOUX)).id_salt(titre).show_unindented(ui, contenu);
+/// Aspect de ce qui ne peut pas servir pour l'instant : des couleurs éteintes, mais pleines.
+fn eteindre(ui: &mut Ui) {
+    let v = ui.visuals_mut();
+    v.override_text_color = Some(TEXTE_INACTIF);
+    v.selection.bg_fill = RELIEF;
+    v.selection.stroke.color = TEXTE_INACTIF;
+    for w in [&mut v.widgets.inactive, &mut v.widgets.hovered, &mut v.widgets.active, &mut v.widgets.open] {
+        (w.weak_bg_fill, w.bg_fill) = (INACTIF, INACTIF);
+    }
 }
 
-/// Le seul bouton coloré d'un écran : l'action attendue.
-fn principal(texte: &str) -> Button<'_> {
-    Button::new(RichText::new(texte).color(MENU).font(FontId::new(15.0, FontFamily::Name("gras".into())))).fill(AMBRE).min_size(vec2(150.0, 36.0))
+/// Un élément utilisable seulement si `actif`.
+fn si(ui: &mut Ui, actif: bool, w: impl Widget) -> Response {
+    ui.add_enabled_ui(actif, |ui| {
+        if !actif { eteindre(ui); }
+        ui.add(w)
+    }).inner
+}
+
+/// L'action attendue sur un écran : un bouton de la couleur d'accent.
+fn principal(ui: &mut Ui, actif: bool, texte: &str) -> Response {
+    ui.add_enabled_ui(actif, |ui| {
+        if ui.is_enabled() {
+            let w = &mut ui.visuals_mut().widgets;
+            (w.inactive.weak_bg_fill, w.hovered.weak_bg_fill, w.active.weak_bg_fill) = (ACCENT, ACCENT_CLAIR, ACCENT_CLAIR);
+        } else {
+            eteindre(ui);
+        }
+        ui.add(Button::new(RichText::new(texte).font(FontId::new(15.0, FontFamily::Name("gras".into())))).min_size(vec2(150.0, 36.0)))
+    }).inner
+}
+
+/// Un choix parmi plusieurs : celui qui est pris est entièrement coloré.
+fn choix<T: PartialEq>(ui: &mut Ui, valeur: &mut T, celui_ci: T, texte: &str) -> Response {
+    let mut rep = ui.add(Button::new(texte).selected(*valeur == celui_ci));
+    if rep.clicked() && *valeur != celui_ci {
+        *valeur = celui_ci;
+        rep.mark_changed();
+    }
+    rep
+}
+
+/// Curseur : une piste, sa partie remplie et un bouton plein. La valeur s'écrit à côté si elle a une unité.
+fn curseur<N: emath::Numeric>(ui: &mut Ui, valeur: &mut N, limites: std::ops::RangeInclusive<N>, pas: f64, unite: Option<&str>) -> Response {
+    let (min, max, avant) = (limites.start().to_f64(), limites.end().to_f64(), valeur.to_f64());
+    let mut rep = ui.allocate_response(vec2(150.0, 24.0), Sense::click_and_drag());
+    let piste = Rect::from_center_size(rep.rect.center(), vec2(134.0, 6.0));
+    let mut v = avant;
+    if let Some(p) = rep.interact_pointer_pos().filter(|_| rep.dragged() || rep.clicked()) {
+        v = remap_clamp(p.x as f64, piste.left() as f64..=piste.right() as f64, min..=max);
+    }
+    if rep.has_focus() {
+        ui.memory_mut(|m| m.set_focus_lock_filter(rep.id, EventFilter { horizontal_arrows: true, ..Default::default() }));
+        let n = ui.input(|i| i.num_presses(Key::ArrowRight) as f64 - i.num_presses(Key::ArrowLeft) as f64);
+        v += n * pas;
+    }
+    if v != avant {
+        *valeur = N::from_f64((min + ((v - min) / pas).round() * pas).clamp(min, max));
+    }
+    let x = remap_clamp(valeur.to_f64(), min..=max, piste.left() as f64..=piste.right() as f64) as f32;
+    let actif = ui.is_enabled();
+    ui.painter().rect_filled(piste, 3.0, if actif { SURVOL } else { RELIEF });
+    ui.painter().rect_filled(Rect::from_min_max(piste.min, pos2(x, piste.bottom())), 3.0, if actif { ACCENT } else { TEXTE_INACTIF });
+    let vise = rep.hovered() || rep.dragged() || rep.has_focus();
+    ui.painter().circle_filled(pos2(x, piste.center().y), 8.5, if !actif { TEXTE_INACTIF } else if vise { Color32::WHITE } else { DOUX });
+    let lu = valeur.to_f64();
+    rep.widget_info(|| WidgetInfo::slider(actif, lu, ""));
+    if let Some(u) = unite {
+        ui.add(DragValue::new(valeur).range(limites).speed(pas).suffix(u));
+    }
+    if valeur.to_f64() != avant { rep.mark_changed(); }
+    rep
 }
 
 /// Interrupteur seul.
@@ -202,15 +277,15 @@ fn bascule(ui: &mut Ui, actif: &mut bool, nom: &str) -> Response {
         rep.mark_changed();
     }
     rep.widget_info(|| WidgetInfo::selected(WidgetType::Checkbox, ui.is_enabled(), *actif, nom));
-    let t = ui.ctx().animate_bool_responsive(rep.id, *actif);
-    let estompe = if ui.is_enabled() { 1.0 } else { 0.45 };
-    let fond = Color32::from_rgb(lerp(0x3A as f32..=0xFF as f32, t) as u8, lerp(0x48 as f32..=0xD2 as f32, t) as u8, lerp(0x70 as f32..=0x3F as f32, t) as u8);
-    ui.painter().rect_filled(zone, 12.0, fond.gamma_multiply(estompe));
-    if rep.has_focus() {
-        ui.painter().rect_stroke(zone.expand(2.0), 14.0, Stroke::new(1.5_f32, TEXTE), StrokeKind::Outside);
-    }
-    let x = lerp(zone.left() + 12.0..=zone.right() - 12.0, t);
-    ui.painter().circle_filled(pos2(x, zone.center().y), 8.5, Color32::WHITE.gamma_multiply(estompe));
+    let vise = rep.hovered() || rep.has_focus();
+    let (fond, bouton) = match (ui.is_enabled(), *actif) {
+        (false, _) => (RELIEF, TEXTE_INACTIF),
+        (_, true) => (if vise { ACCENT_CLAIR } else { ACCENT }, Color32::WHITE),
+        _ => (if vise { TEXTE_INACTIF } else { SURVOL }, Color32::WHITE),
+    };
+    ui.painter().rect_filled(zone, 12.0, fond);
+    let x = if *actif { zone.right() - 12.0 } else { zone.left() + 12.0 };
+    ui.painter().circle_filled(pos2(x, zone.center().y), 8.5, bouton);
     rep.on_hover_cursor(CursorIcon::PointingHand)
 }
 
@@ -252,20 +327,19 @@ impl Interface {
         let (zone, _) = ui.allocate_exact_size(taille + vec2(24.0, 24.0), Sense::hover());
         ui.painter().rect_filled(zone, 10.0, DALLE);
         let dedans = Rect::from_center_size(zone.center(), taille);
-        if let Some(o) = image {
+        if let Some(o) = image.filter(|_| allume) {
             let (lignes, haut, bas) = self.r.as_ref().map_or((64, BLANC, BLANC), |r| teintes(&r.1));
             let i = ColorImage::new([128, 64], (0..64 * 128).map(|i| {
                 let (x, y) = (i % 128, i / 128);
-                if y >= lignes { return RELIEF.gamma_multiply(0.35); }
+                if y >= lignes { return FOND; }
                 if o[y / 8 * 128 + x] >> (y % 8) & 1 == 0 { DALLE } else if y < 16 { haut } else { bas }
             }).collect());
             match &mut self.dalle {
                 Some(t) => t.set(i, TextureOptions::NEAREST),
                 None => self.dalle = Some(ui.ctx().load_texture("dalle", i, TextureOptions::NEAREST)),
             }
-            let teinte = if allume { Color32::WHITE } else { Color32::from_white_alpha(40) };
             let uv = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
-            ui.painter().image(self.dalle.as_ref().unwrap().id(), dedans, uv, teinte);
+            ui.painter().image(self.dalle.as_ref().unwrap().id(), dedans, uv, Color32::WHITE);
         }
         let mot = if !reliee { t!("En attente de l'écran", "Waiting for the screen") } else if !allume { t!("Écran éteint", "Screen off") } else { "" };
         ui.painter().text(zone.center(), Align2::CENTER_CENTER, mot, TextStyle::Heading.resolve(ui.style()), TEXTE);
@@ -317,19 +391,9 @@ impl Interface {
         Frame::new().fill(CARTE).corner_radius(14.0).inner_margin(Margin::symmetric(20, 18)).show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.horizontal(|ui| {
-                let (z, _) = ui.allocate_exact_size(vec2(52.0, 52.0), Sense::hover());
-                let (p, c) = (ui.painter(), z.center());
-                p.circle_filled(c, 26.0, couleur.gamma_multiply(0.22));
-                p.circle_filled(c, 18.0, couleur);
-                let trait_ = Stroke::new(3.0_f32, MENU);
-                if couleur == VERT {
-                    p.line_segment([c + vec2(-8.0, 0.5), c + vec2(-2.5, 6.0)], trait_);
-                    p.line_segment([c + vec2(-2.5, 6.0), c + vec2(8.0, -5.5)], trait_);
-                } else {
-                    p.line_segment([c + vec2(0.0, -8.0), c + vec2(0.0, 2.0)], trait_);
-                    p.circle_filled(c + vec2(0.0, 7.5), 2.0, MENU);
-                }
-                ui.add_space(8.0);
+                let (z, _) = ui.allocate_exact_size(vec2(22.0, 48.0), Sense::hover());
+                ui.painter().circle_filled(z.center(), 9.0, couleur);
+                ui.add_space(6.0);
                 ui.vertical(|ui| {
                     ui.add_space(3.0);
                     ui.label(RichText::new(titre).font(FontId::new(22.0, FontFamily::Name("gras".into()))));
@@ -350,7 +414,7 @@ impl Interface {
         };
         let r = &mut self.r.as_mut().unwrap().1;
         let mut aller = None;
-        ui.add_enabled_ui(reliee, |ui| ui.columns(3, |c| {
+        ui.add_enabled_ui(reliee, |ui| { if !reliee { eteindre(ui); } ui.columns(3, |c| {
             let carte = |ui: &mut Ui, titre: &str, actif: Option<&mut bool>, contenu: &mut dyn FnMut(&mut Ui)| -> bool {
                 Frame::new().fill(CARTE).corner_radius(14.0).inner_margin(Margin::symmetric(18, 14)).show(ui, |ui| {
                     ui.set_width(ui.available_width());
@@ -383,7 +447,7 @@ impl Interface {
                 if sans {
                     ui.label(t!("Suivez les étoiles et les téléchargements d'un projet.", "Follow the stars and downloads of a project."));
                     ui.add_space(4.0);
-                    if ui.add(principal(t!("Ajouter un lien", "Add a link"))).clicked() { aller = Some(Onglet::Github); }
+                    if principal(ui, true, t!("Ajouter un lien", "Add a link")).clicked() { aller = Some(Onglet::Github); }
                     return;
                 }
                 ui.horizontal(|ui| {
@@ -410,7 +474,7 @@ impl Interface {
                 r.claude = bip;
                 r.travail = bip as u8;
             }
-        }));
+        }) });
         if let Some(o) = aller {
             self.onglet = o;
         }
@@ -424,15 +488,12 @@ impl Interface {
             for &i in liste {
                 let vide = (i == MESSAGE && r.texte.is_empty()) || (i == VISITES && sans_visites) || (i != 1 && PAGES_GITHUB.contains(&i) && r.depots.is_empty());
                 ui.horizontal(|ui| {
-                    ui.vertical(|ui| {
-                        ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.label(choisi(PAGES[i]));
-                    });
+                    ui.label(choisi(PAGES[i]));
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                         let (active, secondes) = &mut r.pages[i];
                         bascule(ui, active, choisi(PAGES[i]));
-                        ui.add_enabled(*active, DragValue::new(secondes).range(3..=60).suffix(" s")).on_hover_text(t!("Durée d'affichage", "Display time"));
-                        if ui.add_enabled(!vide, Button::new(t!("Voir", "Show"))).on_disabled_hover_text(t!("Rien à montrer pour l'instant.", "Nothing to show yet.")).clicked() { *voir = Some(i); }
+                        si(ui, *active, DragValue::new(secondes).range(3..=60).suffix(" s")).on_hover_text(t!("Durée d'affichage", "Display time"));
+                        if si(ui, !vide, Button::new(t!("Voir", "Show"))).on_disabled_hover_text(t!("Rien à montrer pour l'instant.", "Nothing to show yet.")).clicked() { *voir = Some(i); }
                     });
                 });
             }
@@ -447,7 +508,7 @@ impl Interface {
                 ui.horizontal(|ui| {
                     ui.label(t!("Moins souvent", "Less often"));
                     let mut frequence = 21 - r.rythme;
-                    if ui.add(Slider::new(&mut frequence, 1..=20).show_value(false)).changed() { r.rythme = 21 - frequence; }
+                    if curseur(ui, &mut frequence, 1..=20, 1.0, None).changed() { r.rythme = 21 - frequence; }
                     ui.label(t!("Plus souvent", "More often"));
                 });
                 ui.separator();
@@ -481,43 +542,39 @@ impl Interface {
                 ui.label(t!("Luminosité", "Brightness"));
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     let mut pct = (r.luminosite as f32 / 2.55).round().max(1.0) as u8;
-                    if ui.add_enabled(r.allume, Slider::new(&mut pct, 1..=100).suffix(" %")).changed() {
+                    if ui.add_enabled_ui(r.allume, |ui| { if !ui.is_enabled() { eteindre(ui); } curseur(ui, &mut pct, 1..=100, 1.0, Some(" %")) }).inner.changed() {
                         r.luminosite = (pct as f32 * 2.55).round() as u8;
                     }
                 });
             });
             interrupteur(ui, &mut r.retourne, t!("Monté à l'envers", "Mounted upside down"));
             ui.separator();
-            ui.horizontal(|ui| {
-                ui.label(t!("Modèle", "Model"));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ComboBox::from_id_salt("modele").width(290.0).selected_text(choisi(MODELES[r.modele as usize].0)).show_ui(ui, |ui| {
-                        for (i, (nom, _)) in MODELES.iter().enumerate() { ui.selectable_value(&mut r.modele, i as u8, choisi(*nom)); }
-                    });
-                });
+            ui.label(t!("Modèle", "Model"));
+            ui.horizontal_wrapped(|ui| {
+                for (i, (nom, _)) in MODELES.iter().enumerate() { choix(ui, &mut r.modele, i as u8, choisi(*nom)); }
             });
             if r.modele == 2 && r.couleur == 0 { r.couleur = 1; } // la petite dalle n'existe qu'en une couleur
-            ui.horizontal(|ui| {
-                ui.label(t!("Couleur", "Colour"));
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ComboBox::from_id_salt("couleur").width(290.0).selected_text(choisi(COULEURS[r.couleur as usize].0)).show_ui(ui, |ui| {
-                        for (i, (nom, _, _)) in COULEURS.iter().enumerate().skip((r.modele == 2) as usize) { ui.selectable_value(&mut r.couleur, i as u8, choisi(*nom)); }
-                    });
-                });
+            ui.label(t!("Couleur", "Colour"));
+            ui.horizontal_wrapped(|ui| {
+                for (i, (nom, _, _)) in COULEURS.iter().enumerate().skip((r.modele == 2) as usize) { choix(ui, &mut r.couleur, i as u8, choisi(*nom)); }
             });
         });
+    }
+
+    fn bloc_transitions(&mut self, ui: &mut Ui) {
+        let r = &mut self.r.as_mut().unwrap().1;
         let mut essayer = false;
-        plus(ui, t!("Transitions et animations", "Transitions and animations"), |ui| bloc(ui, "Transitions", |ui| {
+        bloc(ui, t!("Transitions et animations", "Transitions and animations"), |ui| {
             ui.horizontal_wrapped(|ui| {
                 for (i, nom) in TRANSITIONS.iter().enumerate() {
-                    essayer |= ui.selectable_value(&mut r.transition, i as u8, choisi(*nom)).clicked();
+                    essayer |= choix(ui, &mut r.transition, i as u8, choisi(*nom)).clicked();
                 }
             });
             ui.add_enabled_ui(r.transition as usize != TRANSITIONS.len() - 1, |ui| {
                 ui.horizontal(|ui| {
                     ui.label(t!("Durée", "Duration"));
-                    let s = ui.add(Slider::new(&mut r.passage, 150..=1500).step_by(50.0).suffix(" ms"));
-                    essayer |= s.drag_stopped() || s.lost_focus();
+                    let s = curseur(ui, &mut r.passage, 150..=1500, 50.0, Some(" ms"));
+                    essayer |= s.drag_stopped() || s.clicked();
                     essayer |= ui.button(t!("Essayer", "Try")).clicked();
                 });
             });
@@ -525,20 +582,6 @@ impl Interface {
             interrupteur(ui, &mut r.reflets, t!("Reflet qui balaie les grands nombres", "Shine sweeping over large numbers"));
             interrupteur(ui, &mut r.vagues, t!("Titre du compteur qui ondule", "Wavy counter title"));
             interrupteur(ui, &mut r.poussieres, t!("Poussières de blocs en arrière-plan", "Block dust in the background"));
-        }));
-        let mut remettre = false;
-        plus(ui, t!("Réglages d'origine", "Default settings"), |ui| {
-            if !self.confirmer {
-                self.confirmer = ui.button(t!("Remettre les réglages d'origine", "Restore the default settings")).clicked();
-            } else {
-                ui.label(t!("Votre message et tous vos choix seront effacés. Le Wi-Fi est conservé.", "Your message and all your choices will be erased. The Wi-Fi is kept."));
-                ui.horizontal(|ui| {
-                    remettre = ui.button(t!("Tout remettre", "Restore all")).clicked();
-                    if remettre || ui.button(t!("Annuler", "Cancel")).clicked() {
-                        self.confirmer = false;
-                    }
-                });
-            }
         });
         if essayer {
             // Une page différente à chaque essai, pour voir le passage de l'une à l'autre.
@@ -552,6 +595,23 @@ impl Interface {
                 (false, false) => 1,
             }));
         }
+    }
+
+    fn bloc_origine(&mut self, ui: &mut Ui) {
+        let mut remettre = false;
+        bloc(ui, t!("Réglages d'origine", "Default settings"), |ui| {
+            if !self.confirmer {
+                self.confirmer = ui.button(t!("Remettre les réglages d'origine", "Restore the default settings")).clicked();
+            } else {
+                ui.label(t!("Votre message et tous vos choix seront effacés. Le Wi-Fi est conservé.", "Your message and all your choices will be erased. The Wi-Fi is kept."));
+                ui.horizontal(|ui| {
+                    remettre = ui.button(t!("Tout remettre", "Restore all")).clicked();
+                    if remettre || ui.button(t!("Annuler", "Cancel")).clicked() {
+                        self.confirmer = false;
+                    }
+                });
+            }
+        });
         if remettre {
             self.demander(Demande::Defaut);
         }
@@ -568,8 +628,9 @@ impl Interface {
                 ui.horizontal(|ui| {
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing.y = 0.0;
-                        ui.label(RichText::new(d).color(AMBRE).font(FontId::new(15.5, FontFamily::Name("gras".into()))));
+                        ui.label(RichText::new(d).font(FontId::new(15.5, FontFamily::Name("gras".into()))));
                         let (texte, couleur) = match etat.projets.iter().find(|p| p.depot == *d) {
+                            Some(p) if p.code == 301 => (t!("Ce projet a changé de nom : ajoutez son nouveau lien", "This project was renamed: add its new link").into(), ORANGE),
                             Some(p) if p.code == 200 || p.total + p.etoiles > 0 => (tf!("{} étoiles, {} téléchargements", "{} stars, {} downloads", milliers(p.etoiles), milliers(p.total)), DOUX),
                             Some(p) if p.code == 404 => (t!("Introuvable sur GitHub, ou privé", "Not found on GitHub, or private").into(), ORANGE),
                             Some(p) if p.code == 403 || p.code == 429 => (t!("GitHub demande d'attendre un peu", "GitHub asks to wait a little").into(), ORANGE),
@@ -593,7 +654,7 @@ impl Interface {
                 let champ = ui.add(TextEdit::singleline(&mut self.lien).hint_text("https://github.com/…/…").margin(Margin::symmetric(10, 9)).desired_width(340.0));
                 if champ.changed() { self.lien_refuse = false; }
                 let entree = champ.lost_focus() && ui.input(|i| i.key_pressed(Key::Enter));
-                if (ui.add_enabled(!self.lien.trim().is_empty(), principal(t!("Ajouter", "Add"))).clicked() || entree) && !self.lien.trim().is_empty() {
+                if (principal(ui, !self.lien.trim().is_empty(), t!("Ajouter", "Add")).clicked() || entree) && !self.lien.trim().is_empty() {
                     match depot_depuis(&self.lien) {
                         Some(d) => {
                             if !r.depots.iter().any(|x| x.eq_ignore_ascii_case(&d)) { r.depots.push(d); }
@@ -610,11 +671,11 @@ impl Interface {
         bloc(ui, t!("Actualisation", "Refresh"), |ui| {
             ui.horizontal(|ui| {
                 ui.label(t!("Automatique, toutes les", "Automatic, every"));
-                ui.add(Slider::new(&mut r.intervalle, 3..=60).suffix(" min"));
+                curseur(ui, &mut r.intervalle, 3..=60, 1.0, Some(" min"));
             });
             lire = ui.button(t!("Actualiser maintenant", "Refresh now")).clicked();
         });
-        plus(ui, t!("Objectif", "Goal"), |ui| bloc(ui, t!("Objectif", "Goal"), |ui| {
+        bloc(ui, t!("Objectif", "Goal"), |ui| {
             let mut perso = r.objectif > 0;
             if interrupteur(ui, &mut perso, t!("Choisir mon objectif", "Set my own goal")).changed() {
                 r.objectif = if perso { 1000 } else { 0 };
@@ -622,7 +683,7 @@ impl Interface {
             if perso {
                 ui.add(DragValue::new(&mut r.objectif).range(1..=100_000_000).speed(5).suffix(t!(" téléchargements", " downloads")));
             }
-        }));
+        });
         bloc(ui, t!("Bonnes nouvelles", "Good news"), |ui| {
             interrupteur(ui, &mut r.fete, t!("Fêter les nouveaux téléchargements et les nouvelles étoiles", "Celebrate new downloads and new stars"));
             interrupteur(ui, &mut r.paliers, t!("Feu d'artifice quand un palier est franchi", "Fireworks when a milestone is reached"));
@@ -652,7 +713,7 @@ impl Interface {
             ui.horizontal(|ui| {
                 ui.label(t!("Quand il travaille :", "While it works:"));
                 for (n, nom) in [(0, t!("Jamais", "Never")), (1, t!("Par moments", "At times")), (2, t!("En continu", "All the time"))] {
-                    ui.selectable_value(&mut r.travail, n, nom);
+                    choix(ui, &mut r.travail, n, nom);
                 }
             });
         });
@@ -670,7 +731,7 @@ impl Interface {
                 ui.horizontal(|ui| {
                     ui.label(t!("Essayer :", "Try:"));
                     for (n, nom) in [(1, t!("Il a fini", "It is done")), (2, t!("Il attend", "It is waiting")), (3, t!("Il travaille", "It is working"))] {
-                        if ui.add_enabled(n == 3 || r.claude, Button::new(nom)).clicked() { essai = Some((q, n)); }
+                        if si(ui, n == 3 || r.claude, Button::new(nom)).clicked() { essai = Some((q, n)); }
                     }
                 });
                 if ui.button(t!("Copier le réglage à ajouter", "Copy the setting to add")).on_hover_text(t!("À coller dans les réglages de l'assistant, pour qu'il prévienne l'écran.", "To paste into the assistant's settings, so that it tells the screen.")).clicked() {
@@ -724,9 +785,9 @@ impl Interface {
                     }
                     ui.image((self.apercu.as_ref().unwrap().id(), vec2(256.0, 128.0)));
                     ui.vertical(|ui| {
-                        ui.add(Slider::new(&mut g.clarte, 0.3..=3.0).show_value(false).text(t!("Clarté", "Lightness")));
-                        ui.add(Slider::new(&mut g.details, 0.0..=1.0).show_value(false).text(t!("Détails", "Detail")));
-                        ui.checkbox(&mut g.inverser, t!("Inverser", "Invert"));
+                        ui.horizontal(|ui| { curseur(ui, &mut g.clarte, 0.3..=3.0, 0.05, None); ui.label(t!("Clarté", "Lightness")); });
+                        ui.horizontal(|ui| { curseur(ui, &mut g.details, 0.0..=1.0, 0.05, None); ui.label(t!("Détails", "Detail")); });
+                        ui.horizontal(|ui| { bascule(ui, &mut g.inverser, t!("Inverser", "Invert")); ui.label(t!("Inverser", "Invert")); });
                         if ui.button(t!("Envoyer à l'écran", "Send to the screen")).clicked() {
                             envoyer = Some(Some(o.clone()));
                             self.message_image = t!("Envoyée.", "Sent.").into();
@@ -755,7 +816,7 @@ impl Interface {
         bloc(ui, "Langue / Language", |ui| {
             ui.horizontal(|ui| {
                 for (anglais, nom) in [(false, "Français"), (true, "English")] {
-                    if ui.selectable_label(langue::en() == anglais, nom).clicked() {
+                    if ui.add(Button::new(nom).selected(langue::en() == anglais)).clicked() {
                         langue::choisir(anglais);
                         if let Some(r) = &mut self.r { r.1.langue = anglais as u8; }
                     }
@@ -769,7 +830,7 @@ impl Interface {
             match &maj {
                 Maj::Disponible(n) => {
                     ui.label(RichText::new(tf!("La version {} est disponible.", "Version {} is available.", n.version)).color(VERT));
-                    if ui.add(principal(t!("Installer et relancer", "Install and restart"))).clicked() { faire = Some(Some(n.clone())); }
+                    if principal(ui, true, t!("Installer et relancer", "Install and restart")).clicked() { faire = Some(Some(n.clone())); }
                 }
                 Maj::AJour => { ui.label(RichText::new(t!("Vous avez la dernière version.", "You have the latest version.")).color(VERT)); }
                 Maj::Recherche => { ui.label(t!("Recherche…", "Searching…")); }
@@ -777,7 +838,7 @@ impl Interface {
                 Maj::Erreur(e) => { ui.label(RichText::new(tf!("Impossible : {e}.", "Failed: {e}.")).color(ORANGE)); }
                 Maj::Rien => {}
             }
-            if !matches!(maj, Maj::Disponible(_)) && ui.add_enabled(!occupe, principal(t!("Rechercher une mise à jour", "Check for updates"))).clicked() { faire = Some(None); }
+            if !matches!(maj, Maj::Disponible(_)) && principal(ui, !occupe, t!("Rechercher une mise à jour", "Check for updates")).clicked() { faire = Some(None); }
         });
         let ancienne = matches!(connexion, Connexion::Ancienne(_));
         bloc(ui, t!("Mise à jour de l'écran", "Screen update"), |ui| {
@@ -793,7 +854,7 @@ impl Interface {
                 Some(Err(e)) => { ui.label(RichText::new(tf!("Échec : {e}. L'écran garde son programme actuel.", "Failed: {e}. The screen keeps its current firmware.")).color(ORANGE)); }
                 None => {}
             }
-            if ui.add_enabled(reliee || ancienne, Button::new(if a_jour { t!("Réinstaller", "Reinstall") } else { t!("Mettre à jour l'écran", "Update the screen") })).clicked() {
+            if si(ui, reliee || ancienne, Button::new(if a_jour { t!("Réinstaller", "Reinstall") } else { t!("Mettre à jour l'écran", "Update the screen") })).clicked() {
                 let _ = self.tx.send(Demande::MajCarte);
             }
         });
@@ -819,7 +880,7 @@ impl Interface {
         bloc(ui, &if s.site.is_empty() { t!("Visites du site", "Site visits").to_owned() } else { tf!("Visites de {}", "Visits of {}", s.site) }, |ui| {
             match &s.visites {
                 Some(Visites { total, jours, .. }) => {
-                    ui.heading(RichText::new(tf!("{total} visites", "{total} visits")).color(AMBRE));
+                    ui.heading(RichText::new(tf!("{total} visites", "{total} visits")).color(VERT));
                     ui.label(tf!("{} aujourd'hui, {} en 30 jours.", "{} today, {} in 30 days.", jours[jours.len() - 1], jours.iter().sum::<u32>()));
                 }
                 None if s.en_cours => { ui.label(t!("Lecture des statistiques…", "Reading the analytics…")); }
@@ -829,7 +890,7 @@ impl Interface {
             if let Some(e) = &s.erreur {
                 ui.label(RichText::new(tf!("Dernière lecture : {e}.", "Last reading: {e}.")).color(ORANGE));
             }
-            if s.cle && ui.add_enabled(!s.en_cours, Button::new(t!("Lire maintenant", "Read now"))).clicked() {
+            if s.cle && si(ui, !s.en_cours, Button::new(t!("Lire maintenant", "Read now"))).clicked() {
                 ordre = Some(Ordre::Lire);
             }
         });
@@ -850,7 +911,7 @@ impl Interface {
             ui.add(TextEdit::singleline(&mut self.site).hint_text(t!("exemple.com", "example.com")).desired_width(300.0));
             ui.horizontal(|ui| {
                 ui.add(TextEdit::singleline(&mut self.cle).password(true).desired_width(300.0));
-                if ui.add_enabled(self.cle.trim().len() >= 20 && crate::visites::site_valable(&self.site).is_some(), Button::new(t!("Relier", "Connect"))).clicked() {
+                if si(ui, self.cle.trim().len() >= 20 && crate::visites::site_valable(&self.site).is_some(), Button::new(t!("Relier", "Connect"))).clicked() {
                     ordre = Some(Ordre::Cle(std::mem::take(&mut self.cle), self.site.clone()));
                 }
             });
@@ -894,7 +955,7 @@ impl Interface {
         let r = &mut self.r.as_mut().unwrap().1;
         bloc(ui, t!("Alerte de température", "Temperature alert"), |ui| {
             interrupteur(ui, &mut r.alerte, t!("Prévenir quand ça chauffe trop", "Warn when it gets too hot"));
-            ui.add_enabled(r.alerte, Slider::new(&mut r.seuil, 50..=110).suffix(" °C"));
+            ui.horizontal(|ui| ui.add_enabled_ui(r.alerte, |ui| { if !ui.is_enabled() { eteindre(ui); } curseur(ui, &mut r.seuil, 50..=110, 1.0, Some(" °C")) }));
         });
         bloc(ui, t!("En arrière-plan", "In the background"), |ui| {
             if interrupteur(ui, &mut self.demarrage, t!("Démarrer avec Windows", "Start with Windows")).changed() && !regler_demarrage(self.demarrage) {
@@ -916,7 +977,7 @@ impl Interface {
             };
             ui.data_mut(|d| d.insert_temp(Id::new("wifi"), texte));
         }
-        bloc(ui, t!("Réseau actuel", "Current network"), |ui| match &wifi {
+        if !self.risque { bloc(ui, t!("Réseau actuel", "Current network"), |ui| match &wifi {
             Some((nom, force)) => {
                 let qualite = match force {
                     -60.. => t!("bon signal", "good signal"),
@@ -928,7 +989,8 @@ impl Interface {
             None => {
                 ui.label(t!("La carte n'est pas connectée.", "The board is not connected."));
             }
-        });
+        }); }
+        if wifi.is_some() != self.risque { return; }
         let mut envoyer = false;
         bloc(ui, t!("Changer de réseau", "Change network"), |ui| {
             Grid::new("wifi").num_columns(2).spacing(vec2(12.0, 6.0)).show(ui, |ui| {
@@ -940,9 +1002,9 @@ impl Interface {
                 ui.end_row();
             });
             let valable = (1..=32).contains(&self.nom.len()) && (8..=63).contains(&self.passe.len()) && !self.envoi_wifi;
-            envoyer = ui.add_enabled(valable, Button::new(t!("Connecter l'écran", "Connect the screen"))).on_disabled_hover_text(t!("Mot de passe : 8 à 63 caractères.", "Password: 8 to 63 characters.")).clicked();
+            envoyer = si(ui, valable, Button::new(t!("Connecter l'écran", "Connect the screen"))).on_disabled_hover_text(t!("Mot de passe : 8 à 63 caractères.", "Password: 8 to 63 characters.")).clicked();
             if let Some(t) = ui.data(|d| d.get_temp::<String>(Id::new("wifi"))) {
-                ui.label(RichText::new(t).color(AMBRE));
+                ui.label(RichText::new(t).color(VERT));
             }
         });
         if envoyer {
@@ -980,13 +1042,10 @@ impl eframe::App for Interface {
                 let (zone, rep) = ui.allocate_exact_size(vec2(ui.available_width(), 42.0), Sense::click());
                 rep.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, ici, nom));
                 if ici || rep.hovered() || rep.has_focus() {
-                    ui.painter().rect_filled(zone, 10.0, if ici { CARTE } else { CARTE.gamma_multiply(0.55) });
-                }
-                if ici {
-                    ui.painter().rect_filled(Rect::from_min_size(zone.min + vec2(0.0, 11.0), vec2(4.0, 20.0)), 2.0, AMBRE);
+                    ui.painter().rect_filled(zone, 8.0, if ici { ACCENT } else { RELIEF });
                 }
                 let police = FontId::new(15.5, if ici { FontFamily::Name("gras".into()) } else { FontFamily::Proportional });
-                ui.painter().text(zone.left_center() + vec2(18.0, 0.0), Align2::LEFT_CENTER, nom, police, if ici { TEXTE } else { DOUX });
+                ui.painter().text(zone.left_center() + vec2(16.0, 0.0), Align2::LEFT_CENTER, nom, police, TEXTE);
                 if rep.on_hover_cursor(CursorIcon::PointingHand).clicked() { self.onglet = o; }
             }
             ui.with_layout(Layout::bottom_up(Align::Min), |ui| {
@@ -998,7 +1057,9 @@ impl eframe::App for Interface {
         });
         CentralPanel::default().frame(Frame::new().fill(FOND).inner_margin(Margin::symmetric(24, 20))).show(ctx, |ui| {
             let avant = self.r.clone();
-            ScrollArea::vertical().id_salt(self.onglet as u8).auto_shrink(false).show(ui, |ui| {
+            let mut defilement = ScrollArea::vertical().id_salt(self.onglet as u8).auto_shrink(false);
+            if let Some(n) = crate::essai("FANAL_BAS").and_then(|n| n.to_str()?.parse().ok()) { defilement = defilement.vertical_scroll_offset(n); }
+            defilement.show(ui, |ui| {
                 if self.onglet == Onglet::Accueil {
                     self.accueil(ui, reliee);
                     return;
@@ -1010,20 +1071,28 @@ impl eframe::App for Interface {
                     ui.label(RichText::new(t!("Les autres réglages apparaîtront dès que l'écran sera relié.", "The other settings will appear once the screen is connected.")).color(DOUX));
                     return;
                 }
-                ui.add_enabled_ui(reliee, |ui| match self.onglet {
+                ui.add_enabled_ui(reliee, |ui| { if !reliee { eteindre(ui); } match self.onglet {
                     Onglet::Affichage => {
                         self.onglet_ecran(ui);
                         self.onglet_pages(ui);
                         self.bloc_image(ui);
+                        self.bloc_transitions(ui);
                     }
                     Onglet::Github => self.onglet_github(ui),
                     Onglet::Assistants => self.onglet_assistants(ui),
                     _ => {
                         self.onglet_wifi(ui);
                         self.onglet_pc(ui);
-                        plus(ui, t!("Visites d'un site (Cloudflare)", "Site visits (Cloudflare)"), |ui| self.onglet_visites(ui));
+                        self.onglet_visites(ui);
+                        // Le seul menu replié : ce qui peut couper l'écran ou effacer des réglages.
+                        CollapsingHeader::new(RichText::new(t!("Paramètres à risque", "Risky settings")).font(FontId::new(17.0, FontFamily::Name("gras".into())))).id_salt("risque").default_open(crate::essai("FANAL_CAPTURE").is_some()).show_unindented(ui, |ui| {
+                            self.risque = true;
+                            self.onglet_wifi(ui);
+                            self.bloc_origine(ui);
+                            self.risque = false;
+                        });
                     }
-                });
+                } });
                 if !reliee {
                     aide(ui, t!("Écran non relié : les réglages sont en attente.", "Screen not connected: the settings are on hold."));
                 }
